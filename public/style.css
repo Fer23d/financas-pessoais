@@ -77,6 +77,13 @@ select { appearance:none; background-image:linear-gradient(45deg,transparent 50%
 .day small { color:#365f45; font-size:.65rem; font-weight:800; line-height:1.1; white-space:nowrap }
 .day.has { background:#f4ede7 }.day.today { border-color:#c68a75 }.day.sel,.day:hover { background:#a6533c; color:#fff }.day.sel small,.day:hover small { color:#fff }
 .day-summary { border-top:1px solid var(--line); margin-top:12px; padding-top:12px; display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:.82rem }
+.calendar-day-expenses { display:grid; gap:6px; margin-top:8px }
+.calendar-day-expense { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:7px 0; border-bottom:1px solid var(--line); font-size:.84rem }
+.calendar-day-expense > span:first-child { display:grid; gap:2px; min-width:0 }
+.calendar-day-expense > span:first-child strong { overflow-wrap:anywhere }
+.calendar-day-expense > span:first-child small { color:var(--sub) }
+.calendar-day-expense .calendar-edit { flex:none }
+.calendar-more { justify-self:start; margin-top:3px }
 .day-edit-intro { display:flex; justify-content:space-between; align-items:center; gap:10px; margin:16px 0 4px; font-size:.9rem }
 .calendar-edit { min-height:32px; padding:0 9px; font-size:.82rem }
 .detail-head { font-size:.95rem; margin-bottom:8px }
