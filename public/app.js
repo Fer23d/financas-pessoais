@@ -330,7 +330,7 @@ function investmentResult() {
     ${row('Total aportado',brl.format(invested))}${row('Rendimento projetado',brl.format(profit),profit<0?'negative':'positive')}`;
   const canvas = $('#investment-chart');
   canvas.setAttribute('aria-label','Saldo inicial de '+brl.format(data.initial)+' e saldo final de '+brl.format(final));
-  drawChart(canvas,[{values,color:'#6b4ae0'}],progressLabels(data.months,'mês'));
+  drawChart(canvas,[{values,color:'#477357'}],progressLabels(data.months,'mês'));
 }
 
 function reportPage() {
@@ -422,7 +422,7 @@ function render() {
   $('#nav').innerHTML = '<p class="nav-label">MENU PRINCIPAL</p>' + Object.entries(sections).map(([key,[label,glyph]]) =>
     `<a class="nav-item ${key===state.page?'active':''}" href="#${key}" ${key===state.page?'aria-current="page"':''} aria-label="${label}" title="${label}">${icon(glyph)}<span>${label}</span></a>`).join('');
   const person = state.demo ? 'Alex' : state.owner;
-  $('#profile').innerHTML = `<span class="avatar">${escape((person || 'C').slice(0,1).toUpperCase())}</span><div><strong>${escape(person || 'ClaroFin')}</strong><small>${state.demo ? 'Conta de exemplo' : 'Conta pessoal'}</small></div>
+  $('#profile').innerHTML = `<span class="avatar">${escape((person || 'B').slice(0,1).toUpperCase())}</span><div><strong>${escape(person || 'Bolso')}</strong><small>${state.demo ? 'Conta de exemplo' : 'Conta pessoal'}</small></div>
     ${state.owner ? iconBtn('logout','Sair da conta','signout') : ''}`;
   $('#top-actions').innerHTML = (state.demo ? '' : btn('Ver exemplo','demo','science')) +
     (state.owner || state.demo ? btn('Novo lançamento','add','add','primary') : '');

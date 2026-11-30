@@ -1,4 +1,4 @@
-# Finanças pessoais
+# Bolso
 
 App em português para registrar receitas e despesas, consultar os gastos por dia, estimar salário líquido e benefícios, simular investimentos e comparar meses. Cada pessoa se cadastra com e-mail e senha e acessa seus próprios registros.
 
@@ -25,3 +25,4 @@ npm test
 O padrão é escutar apenas na própria máquina. Para permitir que pessoas em outros dispositivos acessem a mesma instalação, configure um proxy HTTPS, persista o banco e ajuste `FINANCAS_URL` para a origem HTTPS. Use `FINANCAS_HOST` e `FINANCAS_PORT` para definir o endereço e a porta em que o processo deve escutar.
 
 O GitHub armazena o código. O app usa um servidor Node.js e SQLite para autenticação e persistência.
+
