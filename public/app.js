@@ -532,8 +532,7 @@ function transactionDialog(item = {}) {
     <div class="grid-fields">
       ${field('Descrição',`<input name="name" maxlength="100" required autofocus value="${escape(name)}" placeholder="Ex. Supermercado">`,'full')}
       ${field('Tipo',`<select name="kind"><option value="expense" ${kind==='expense'?'selected':''}>Despesa</option><option value="income" ${kind==='income'?'selected':''}>Receita</option></select>`)}
-      ${salaryConfig ? field('Tipo',`<select name="kind"><option value="expense" ${kind==='expense'?'selected':''}>Despesa</option><option value="income" ${kind==='income'?'selected':''}>Receita</option><option value="salary">Salário salvo</option></select>`) : ''}
-      ${!salaryConfig ? field('Tipo',`<select name="kind"><option value="expense" ${kind==='expense'?'selected':''}>Despesa</option><option value="income" ${kind==='income'?'selected':''}>Receita</option></select>`) : ''}
+      ${field('Tipo',`<select name="kind"><option value="expense" ${kind==='expense'?'selected':''}>Despesa</option><option value="income" ${kind==='income'?'selected':''}>Receita</option>${salaryConfig?'<option value="salary">Salário salvo</option>':''}</select>`)}
       ${field('Valor (R$)',moneyInput('amount',amount,.01))}
       ${field('Data',`<input type="date" name="date" min="1900-01-01" max="2199-12-31" value="${date}" required>`)}
       ${field('Categoria',`<input name="category" list="category-list" maxlength="50" required value="${escape(category)}"><datalist id="category-list">${options(extraCategories,'')}</datalist>`)}
