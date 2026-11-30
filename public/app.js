@@ -130,6 +130,12 @@ const moneyInput = (name, value, min=0, max=100000000) =>
   `<input type="number" name="${name}" min="${min}" max="${max}" step="0.01" value="${value ?? ''}" required>`;
 
 function sampleData() {
+  const sampleBenefits=[
+    {name:'Alimentação',amount:650,benefit:true},
+    {name:'Premiação',amount:180,benefit:true},
+    {name:'Transporte',amount:240,benefit:true},
+  ];
+  const sampleSalary={type:'salario',id:'config',gross:4200,deductions:0,dependents:0,payroll:true,employment:'clt',autoSalary:false,date:dayStamp(currentMonth,1),benefits:sampleBenefits};
   const list = [
     [1,'Salário mensal',4200,'Salário','income'], [2,'Aluguel',980,'Casa'], [3,'Supermercado',238.40,'Alimentação'],
     [5,'Passe de transporte',125,'Transporte'],[7,'Cinema',58,'Lazer'],[9,'Farmácia',72.90,'Saúde'],
@@ -138,8 +144,14 @@ function sampleData() {
     [20,'Curso online',89,'Educação'],[21,'Restaurante',113.80,'Alimentação'],[24,'Supermercado',184.20,'Alimentação'],
     [26,'Livro',67,'Educação'],[28,'Assinatura de streaming',39.90,'Lazer'],[28,'Padaria',21.50,'Alimentação'],
   ];
-  return [...areas.map((name)=>({type:'area',id:'sample-area-'+name,name,balance:name==='Conta principal'?350:0,hidden:false})), ...[currentMonth, shiftMonth(currentMonth,-1)].flatMap((month,index) => list.map(([day,name,amount,category,kind='expense'],i) =>
-    ({type:'movimento',id:'sample-'+index+'-'+i,date:dayStamp(month,day),name,amount:round(amount * (index ? (kind === 'expense' ? .88 : .93) : 1)), category,kind})))];
+  const benefitsList=sampleBenefits.map((item)=>({type:'area',id:'beneficio-'+benefitKey(item.name),name:item.name,benefit:true,benefitKey:benefitKey(item.name),balance:0,hidden:false}));
+  const transactions=[currentMonth, shiftMonth(currentMonth,-1)].flatMap((month,index) => list.map(([day,name,amount,category,kind='expense'],i) =>
+    ({type:'movimento',id:name==='Salário mensal'?'salario-'+month:'sample-'+index+'-'+i,date:dayStamp(month,day),name,amount:round(amount * (index ? (kind === 'expense' ? .88 : .93) : 1)), category,kind})));
+  const benefitCredits=[currentMonth,shiftMonth(currentMonth,-1)].flatMap((month,index)=>sampleBenefits.map((item)=>({
+    type:'movimento',id:'beneficio-'+month+'-'+benefitKey(item.name),date:dayStamp(month,1),name:item.name+' recebido',amount:round(item.amount*(index ? .93 : 1)),category:'Benefícios',kind:'income',area:item.name,source:'benefit-salary',
+  })));
+  benefitCredits.push({type:'movimento',id:'sample-benefit-spend',date:dayStamp(currentMonth,18),name:'Compra com alimentação',amount:182.45,category:'Benefícios',kind:'expense',area:'Alimentação'});
+  return [...areas.map((name)=>({type:'area',id:'sample-area-'+name,name,balance:name==='Conta principal'?350:0,hidden:false})),...benefitsList,sampleSalary,...transactions,...benefitCredits];
 }
 let samples = sampleData();
 let accountRecords = [];
