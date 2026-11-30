@@ -295,6 +295,7 @@ function readSalary() {
 }
 function salaryResult() {
   const data = readSalary();
+  data.payroll = data.payroll && data.employment === 'clt';
   const result = salary(data);
   $('#salary-result').innerHTML = `<div class="calculation"><span>Salário líquido estimado</span><strong class="stat-value">${brl.format(result.net)}</strong></div>
     ${row('Bruto incluindo adicionais',brl.format(result.taxable))}
