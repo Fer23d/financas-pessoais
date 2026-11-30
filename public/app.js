@@ -32,7 +32,8 @@ const sections = {
   inicio: ['Visão geral', 'space_dashboard'],
   movimentos: ['Lançamentos', 'receipt_long'],
   calendario: ['Calendário', 'calendar_month'],
-  salario: ['Salário e benefícios', 'account_balance_wallet'],
+  salario: ['Finanças', 'account_balance_wallet'],
+  cartoes: ['Cartões', 'credit_card'],
   investimentos: ['Investimentos', 'show_chart'],
   relatorios: ['Relatórios', 'bar_chart'],
 };
@@ -83,6 +84,9 @@ const allTransactions = () => all('movimento').flatMap(cardInstallments);
 const transactionsThrough = (date) => allTransactions().filter((item)=>item.date<=date);
 const benefitKey = (name) => name.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
 const benefitAreas = () => all('area').filter((item)=>item.benefit===true);
+const cardUsage = (id, excludeId='') => round(all('movimento').filter((item)=>item.creditCard&&item.cardId===id&&item.id!==excludeId)
+  .flatMap(cardInstallments).filter((item)=>item.date>=today).reduce((total,item)=>total+item.amount,0));
+const cardLabel = (id) => { const card=all('cartao').find((item)=>item.id===id); return card?`${card.name} · final ${card.lastFour}`:'Cartão de crédito'; };
 function ensureBenefitAreas(config) {
   let changed=false;
   for (const item of config?.benefits || []) {
@@ -258,7 +262,7 @@ function dayDetails(compactView=false) {
 function transactionTable(list, actions=false) {
   if (!list.length) return empty('Nenhum lançamento neste período.');
   return `<div class="table-wrap"><table><thead><tr><th>Descrição</th><th>Data</th><th>Valor</th>${actions ? '<th>Ações</th>' : ''}</tr></thead><tbody>${list.map((item) => `<tr>
-    <td><div class="tx"><span class="tile-icon ${item.kind === 'income' ? 'green' : ''}">${icon(symbols[item.category] || 'receipt_long')}</span><span><strong>${escape(item.name)}</strong><br><span class="muted small">${escape(item.category)} · ${escape(areaOf(item))}${item.isInstallment?` · Cartão, parcela ${item.installmentIndex}/${item.installmentCount}`:''}</span></span></div></td>
+    <td><div class="tx"><span class="tile-icon ${item.kind === 'income' ? 'green' : ''}">${icon(symbols[item.category] || 'receipt_long')}</span><span><strong>${escape(item.name)}</strong><br><span class="muted small">${escape(item.category)} · ${item.creditCard?escape(cardLabel(item.cardId)):escape(areaOf(item))}${item.isInstallment?` · parcela ${item.installmentIndex}/${item.installmentCount}`:''}</span></span></div></td>
     <td class="nowrap">${item.date.slice(8,10)}/${item.date.slice(5,7)}</td><td class="nowrap ${item.kind==='income' ? 'positive' : 'negative'}">${item.kind==='income' ? '+' : '−'} ${brl.format(item.amount)}</td>
     ${actions ? `<td><div class="controls nowrap" style="justify-content:end;flex-wrap:nowrap">${iconBtn('edit','Editar lançamento','edit-tx',`data-id="${item.id}"`)}${iconBtn('delete','Excluir lançamento','delete-tx',`data-id="${item.id}"`,'danger')}</div></td>` : ''}
   </tr>`).join('')}</tbody></table></div>`;
@@ -289,7 +293,7 @@ function overview() {
       ${btn('Gerenciar áreas','manage-areas','tune')}</div>
     </section>
     <section class="card panel benefit-overview">${panelHead('Benefícios','Acompanhe o saldo de cada benefício recebido.')}
-      ${visibleBenefits.length?`<div class="area-balance-grid">${visibleBenefits.map((area)=>stat(escape(area.name),balanceByArea(area.name),'Disponível para usar','card_giftcard','green')).join('')}</div>`:empty('Salve seus benefícios na aba Salário e benefícios para acompanhar o saldo aqui.')}
+      ${visibleBenefits.length?`<div class="area-balance-grid">${visibleBenefits.map((area)=>stat(escape(area.name),balanceByArea(area.name),'Disponível para usar','card_giftcard','green')).join('')}</div>`:empty('Salve seus benefícios na aba Finanças para acompanhar o saldo aqui.')}
       ${configuredBenefits.length?`<div class="area-settings">${configuredBenefits.map((area)=>`<label class="check"><input type="checkbox" data-benefit-visible="${escape(area.benefitKey)}" ${!area.hidden?'checked':''}> ${escape(area.name)}</label>`).join('')}</div>`:''}
     </section>
     <section class="stats" aria-label="Resumo mensal">${stats.join('')}</section>
@@ -351,9 +355,8 @@ function row(label, value, cls='') {
 }
 function salaryPage() {
   const config = all('salario')[0] || salaryDefaults();
-  const availableBenefits=benefitAreas();
   const nextSalary = nextBusinessDay(today,5);
-  return head('Salário e benefícios','Calcule o salário líquido, organize os benefícios e registre o pagamento.')+
+  return head('Finanças','Calcule o salário líquido, organize os benefícios e registre o que vai receber no saldo.')+
   `<div class="split">
     <section class="card panel">${panelHead('Dados do salário','Informe os valores mensais em reais.')}
       <form id="salary-form">
@@ -380,19 +383,11 @@ function salaryPage() {
     </section>
     <section class="card panel">${panelHead('Estimativa do mês','Valores atualizados conforme você preenche.')}
       <div id="salary-result"></div>
-      <div class="form-actions">${btn('Registrar salário líquido','record-salary','receipt_long')}</div>
+      <div class="form-actions">${btn('Lançar no saldo','record-salary','south_west','primary')}</div>
+      <p class="help">O salário líquido entra na conta principal. Benefícios marcados como benefício entram nos saldos próprios e podem ser escolhidos ao lançar uma despesa.</p>
       <p class="help">Escolha se quer estimar INSS e IRRF. A opção sem carteira assinada desativa esses descontos automaticamente. Consulte as tabelas de <a href="https://www.gov.br/inss/pt-br/direitos-e-deveres/inscricao-e-contribuicao/tabela-de-contribuicao-mensal" target="_blank" rel="noopener">INSS</a> e <a href="https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/tabelas/2026" target="_blank" rel="noopener">IRRF</a> usadas como referência para CLT.</p>
     </section>
-  </div>
-  <section class="card panel benefit-launch">${panelHead('Lançar uso de benefício','Escolha o benefício, informe o gasto e selecione o dia no calendário.')}
-    ${availableBenefits.length?`<form id="benefit-spend-form"><div class="grid-fields">
-      ${field('Benefício',`<select name="area" required>${availableBenefits.map((area)=>`<option value="${escape(area.name)}">${escape(area.name)} · saldo ${brl.format(balanceByArea(area.name))}</option>`).join('')}</select>`)}
-      ${field('Descrição do gasto','<input name="name" maxlength="100" required placeholder="Ex. Compra no mercado">')}
-      ${field('Valor (R$)',moneyInput('amount',undefined,.01))}
-      ${field('Dia do gasto',`<input type="date" name="date" min="1900-01-01" max="2199-12-31" value="${today}" required>`)}
-    </div><p class="error" role="alert"></p><div class="form-actions"><button class="btn primary">Lançar benefício</button></div></form>`:
-      empty('Salve o cálculo do salário com ao menos um item marcado como benefício para habilitar os lançamentos.')}
-  </section>`;
+  </div>`;
 }
 function readSalary() {
   const form = $('#salary-form');
@@ -509,6 +504,23 @@ function investmentResult() {
   const canvas = $('#investment-chart');
   canvas.setAttribute('aria-label','Saldo inicial de '+brl.format(data.initial)+' e saldo final de '+brl.format(final));
   drawChart(canvas,isStock?scenarios.map((scenario)=>({values:scenario.values,color:scenario.color} )):[{values,color:'#255a78'}],progressLabels(data.months,'mês'));
+}
+
+function creditCardsPage() {
+  const cards=all('cartao');
+  return head('Cartões','Organize limites e acompanhe as parcelas que comprometem cada cartão.',btn('Adicionar cartão','add-card','add','primary'))+
+    `<section class="card panel">${panelHead('Meus cartões','Informe o nome, os quatro últimos dígitos e o limite de cada cartão.')}
+      ${cards.length?`<div class="area-balance-grid">${cards.map((card)=>{const used=cardUsage(card.id),available=round(card.limit-used);return `<article class="card stat"><div class="stat-label"><span>${escape(card.name)}${card.active===false?' · Inativo':''}</span><span class="tile-icon blue">${icon('credit_card')}</span></div><strong class="stat-value">${brl.format(available)}</strong><span class="stat-note">Disponível · limite ${brl.format(card.limit)}</span><div class="summary-row"><span>Final ${escape(card.lastFour)}</span><strong>${brl.format(used)} comprometidos</strong></div><div class="form-actions">${iconBtn('edit','Editar cartão','edit-card',`data-id="${escape(card.id)}"`)}</div></article>`}).join('')}</div>`:empty('Nenhum cartão cadastrado. Adicione um para vincular compras e acompanhar as parcelas futuras.')}
+    </section>`;
+}
+function cardDialog(item={}) {
+  showDialog(`<form id="card-form" data-id="${escape(item.id||'')}"><div class="panel-head"><h2 id="dialog-title">${item.id?'Editar cartão':'Adicionar cartão'}</h2>${iconBtn('close','Fechar','close')}</div><div class="grid-fields">
+    ${field('Nome para identificar','<input name="name" maxlength="60" required placeholder="Ex. Cartão principal" value="'+escape(item.name||'')+'">','full')}
+    ${field('Final do cartão','<input name="lastFour" inputmode="numeric" pattern="[0-9]{4}" minlength="4" maxlength="4" required placeholder="1234" value="'+escape(item.lastFour||'')+'">')}
+    ${field('Limite (R$)',moneyInput('limit',item.limit,0))}
+    <label class="check full"><input type="checkbox" name="active" ${item.active===false?'':'checked'}> Cartão disponível para novos lançamentos</label>
+    <p class="help full">Para sua segurança, informe somente os quatro últimos dígitos. O número completo não é armazenado.</p>
+    </div><p class="error" role="alert"></p><div class="form-actions">${btn('Cancelar','close')}<button class="btn primary">Salvar cartão</button></div></form>`);
 }
 
 function reportPage() {
@@ -656,7 +668,7 @@ function render() {
       </div></section>`;
     return;
   }
-  const views = {inicio:overview,movimentos:movements,calendario:calendarPage,salario:salaryPage,investimentos:investmentPage,relatorios:reportPage};
+  const views = {inicio:overview,movimentos:movements,calendario:calendarPage,salario:salaryPage,cartoes:creditCardsPage,investimentos:investmentPage,relatorios:reportPage};
   main.innerHTML = (state.demo ? `<div class="demo"><span><strong>Demonstração</strong> · Dados fictícios. As alterações duram até recarregar.</span><button type="button" class="text-btn" data-action="live">Sair do exemplo</button></div>` :
     state.page === 'inicio' && !state.records.length ? `<div class="demo"><span><strong>Seu painel está pronto.</strong> Adicione um lançamento ou explore com dados fictícios.</span><button type="button" class="text-btn" data-action="demo">Ver exemplo</button></div>` : '') +
     views[state.page]();
@@ -672,6 +684,10 @@ function showDialog(markup) {
 function transactionDialog(item = {}) {
   if (!localAccount && !state.demo) { toast('Crie uma conta local ou abra a demonstração.'); return; }
   const { id='', name='', amount, date=state.month===currentMonth?today:state.month+'-01', category='Alimentação', kind='expense', area:chosenArea='Conta principal', creditCard=false, installments=1 } = item;
+  const selectedBenefit=benefitAreas().find((area)=>area.name===chosenArea);
+  const benefits=benefitAreas().filter((area)=>balanceByArea(area.name)>0||area===selectedBenefit);
+  const cards=all('cartao').filter((card)=>card.active!==false||card.id===item.cardId);
+  const selectedCard=item.cardId||cards[0]?.id||'';
   const salaryConfig = all('salario')[0];
   const salaryResultSaved = salaryConfig ? salary(salaryConfig) : null;
   const extraCategories = [...new Set([...categories, ...all('movimento').map((entry) => entry.category), category])];
@@ -682,14 +698,16 @@ function transactionDialog(item = {}) {
       ${field('Tipo',`<select name="kind"><option value="expense" ${kind==='expense'?'selected':''}>Despesa</option><option value="income" ${kind==='income'?'selected':''}>Receita</option>${salaryConfig?'<option value="salary">Usar salário salvo</option>':''}</select>`)}
       ${field('Valor (R$)',moneyInput('amount',amount,.01))}
       ${field('Data',`<input type="date" name="date" min="1900-01-01" max="2199-12-31" value="${date}" required>`)}
-      <label class="check full"><input type="checkbox" id="credit-card" name="creditCard" ${creditCard?'checked':''}> Despesa no cartão de crédito</label>
+      ${cards.length?`<label class="check full"><input type="checkbox" id="credit-card" name="creditCard" ${creditCard?'checked':''}> Despesa no cartão de crédito</label>`:''}
+      ${!cards.length?`<p class="help full">Para lançar uma compra no cartão, <a href="#cartoes">cadastre um cartão</a> primeiro.</p>`:''}
       <div id="installment-fields" class="full installment-fields" ${creditCard?'':'hidden'}>
+        ${cards.length?field('Cartão',`<select name="cardId" ${creditCard?'required':''}>${cards.map((card)=>`<option value="${escape(card.id)}" ${card.id===selectedCard?'selected':''}>${escape(card.name)} · final ${escape(card.lastFour)} · limite ${brl.format(card.limit)}</option>`).join('')}</select>`):''}
         ${field('Dividir em quantas parcelas?',`<input type="number" name="installments" min="1" max="600" step="1" value="${installments}" required>`)}
         <p class="help">A data acima será a primeira parcela. As demais entram nos meses seguintes; a última ajusta eventuais centavos.</p>
       </div>
       ${field('Categoria',`<input name="category" list="category-list" maxlength="50" required value="${escape(category)}"><datalist id="category-list">${options(extraCategories,'')}</datalist>`)}
-      ${field('Conta / área',`<select name="area"><optgroup label="Contas e áreas">${all('area').filter((entry)=>!entry.benefit).map((entry)=>`<option value="${escape(entry.name)}" ${entry.name===chosenArea?'selected':''}>${escape(entry.name)} · saldo ${brl.format(balanceByArea(entry.name))}</option>`).join('')}</optgroup>
-        ${benefitAreas().length?`<optgroup label="Benefícios">${benefitAreas().map((entry)=>`<option value="${escape(entry.name)}" ${entry.name===chosenArea?'selected':''}>${escape(entry.name)} · saldo ${brl.format(balanceByArea(entry.name))}</option>`).join('')}</optgroup>`:''}</select>`)}
+      ${benefits.length?`<label class="check full" id="benefit-source-option"><input type="checkbox" id="use-benefit" name="useBenefit" ${selectedBenefit?'checked':''}> Retirar saldo de benefícios</label><div id="benefit-area-field" class="full" ${selectedBenefit?'':'hidden'}>${field('Benefício',`<select name="benefitArea">${benefits.map((entry)=>`<option value="${escape(entry.name)}" ${entry===selectedBenefit?'selected':''}>${escape(entry.name)} · saldo ${brl.format(balanceByArea(entry.name))}</option>`).join('')}</select>`)}</div>`:''}
+      ${field('Conta / área',`<select name="area" ${selectedBenefit?'disabled':''}>${all('area').filter((entry)=>!entry.benefit).map((entry)=>`<option value="${escape(entry.name)}" ${entry.name===chosenArea||(!selectedBenefit&&entry.name==='Conta principal')?'selected':''}>${escape(entry.name)} · saldo ${brl.format(balanceByArea(entry.name))}</option>`).join('')}</select>`)}
     </div><div id="saved-salary-detail" class="help">${salaryConfig?'': ''}</div><p class="error" role="alert"></p>
     <div class="form-actions">${btn('Cancelar','close')}<button class="btn primary">${icon('save')} Salvar lançamento</button></div>
     </form>`);
@@ -765,6 +783,8 @@ const handlers = {
       <p class="error" role="alert"></p><div class="form-actions">${btn('Cancelar','close')}<button class="btn primary">Salvar perfil</button></div></form>`);
   },
   add: () => transactionDialog(),
+  'add-card': () => cardDialog(),
+  'edit-card': (node) => { const card=all('cartao').find((item)=>item.id===node.dataset.id); if(card) cardDialog(card); },
   'add-day': () => transactionDialog({date:state.day}),
   'manage-areas': () => areasDialog(),
   'edit-tx': (node) => transactionDialog(all('movimento').find((item) => item.id===node.dataset.id)),
@@ -854,10 +874,23 @@ document.addEventListener('change',(event) => {
     $('#saved-salary-detail').textContent='';
   }
   if (event.target.name==='kind' && value!=='expense') {
-    $('#credit-card').checked=false;
-    $('#installment-fields').hidden=true;
+    if ($('#credit-card')) $('#credit-card').checked=false;
+    if ($('#installment-fields')) $('#installment-fields').hidden=true;
+    if ($('#use-benefit')) $('#use-benefit').checked=false;
+    if ($('#benefit-area-field')) $('#benefit-area-field').hidden=true;
+    if ($('#tx-form')?.elements.area) $('#tx-form').elements.area.disabled=false;
   }
-  if (id==='credit-card') $('#installment-fields').hidden=!event.target.checked;
+  if (id==='credit-card') {
+    if(event.target.checked&&$('#use-benefit')) { $('#use-benefit').checked=false; $('#benefit-area-field').hidden=true; $('#tx-form').elements.area.disabled=false; }
+    $('#installment-fields').hidden=!event.target.checked;
+    const selector=$('#tx-form').elements.cardId;
+    if(selector) selector.required=event.target.checked;
+  }
+  if (id==='use-benefit') {
+    if(event.target.checked&&$('#credit-card')) { $('#credit-card').checked=false; $('#installment-fields').hidden=true; }
+    $('#benefit-area-field').hidden=!event.target.checked;
+    $('#tx-form').elements.area.disabled=event.target.checked;
+  }
   if (id === 'employment') {
     const payroll = $('[name="payroll"]');
     const isClt = value === 'clt';
@@ -883,7 +916,7 @@ document.addEventListener('input',(event) => {
 });
 document.addEventListener('submit',async (event) => {
   const form=event.target;
-  if (!['auth-form','profile-form','tx-form','salary-form','invest-form','delete-form','areas-form','benefit-spend-form'].includes(form.id)) return;
+  if (!['auth-form','profile-form','tx-form','salary-form','invest-form','delete-form','areas-form','card-form'].includes(form.id)) return;
   event.preventDefault();
   const error = $('.error',form);
   error.textContent='';
@@ -947,20 +980,29 @@ document.addEventListener('submit',async (event) => {
       const transaction = Object.fromEntries(values.entries());
       const savedSalary=transaction.kind==='salary';
       transaction.amount = Number(transaction.amount);
-      transaction.creditCard=form.elements.creditCard.checked && transaction.kind==='expense';
+      transaction.useBenefit=Boolean(form.elements.useBenefit?.checked)&&transaction.kind==='expense';
+      transaction.creditCard=Boolean(form.elements.creditCard?.checked) && transaction.kind==='expense';
       transaction.installments=transaction.creditCard?Number(values.get('installments')):1;
+      transaction.cardId=transaction.creditCard?String(values.get('cardId')||''):'';
       transaction.name = transaction.name.trim();
       transaction.category = transaction.category.trim();
-      transaction.area = transaction.area || 'Conta principal';
+      transaction.area = transaction.useBenefit?String(values.get('benefitArea')||''):(values.get('area')||'Conta principal');
       if (transaction.kind === 'salary') transaction.kind = 'income';
       if (!transaction.name || !transaction.category) throw new Error('Informe a descrição e a categoria.');
       if (transaction.kind==='expense') {
-        const selectedArea=benefitAreas().find((area)=>area.name===transaction.area);
+        const selectedArea=transaction.useBenefit?benefitAreas().find((area)=>area.name===transaction.area):null;
         const previous=all('movimento').find((entry)=>entry.id===form.dataset.id);
         const previouslyCharged=previous&&previous.kind==='expense'&&areaOf(previous)===selectedArea?.name?sum(transactionsThrough(today).filter((entry)=>entry.id===previous.id)):0;
         const available=selectedArea?balanceByArea(selectedArea.name)+previouslyCharged:0;
         const firstCharge=transaction.creditCard?round(transaction.amount/transaction.installments):transaction.amount;
         if (selectedArea&&firstCharge>available) throw new Error(`Saldo insuficiente. Disponível neste benefício: ${brl.format(available)}.`);
+        if (transaction.creditCard) {
+          const previous=all('movimento').find((entry)=>entry.id===form.dataset.id);
+          const card=all('cartao').find((entry)=>entry.id===transaction.cardId&&(entry.active!==false||previous?.cardId===entry.id));
+          if(!card) throw new Error('Selecione um cartão ativo.');
+          const committed=cardUsage(card.id,form.dataset.id);
+          if(committed+transaction.amount>card.limit) throw new Error(`A compra ultrapassa o limite disponível. Restam ${brl.format(Math.max(0,card.limit-committed))}.`);
+        }
       }
       const id=savedSalary?'salario-'+monthOf(transaction.date):(form.dataset.id || uid());
       await save('movimento',id,transaction);
@@ -977,15 +1019,12 @@ document.addEventListener('submit',async (event) => {
       ensureBenefitAreas(data);
       toast('Cálculo de salário salvo.');
     }
-    if (form.id === 'benefit-spend-form') {
-      const values=Object.fromEntries(new FormData(form));
-      const area=benefitAreas().find((entry)=>entry.name===values.area);
-      if (!area) throw new Error('Selecione um benefício disponível.');
-      const amount=Number(values.amount);
-      const available=balanceByArea(area.name);
-      if (amount>available) throw new Error(`Saldo insuficiente. Disponível neste benefício: ${brl.format(available)}.`);
-      await save('movimento',uid(),{name:values.name.trim(),amount,date:values.date,category:'Benefícios',kind:'expense',area:area.name});
-      toast('Gasto do benefício lançado.');
+    if (form.id === 'card-form') {
+      const values=new FormData(form);
+      const lastFour=String(values.get('lastFour')||'').trim();
+      if(!/^\d{4}$/.test(lastFour)) throw new Error('Informe somente os quatro últimos dígitos do cartão.');
+      await save('cartao',form.dataset.id||uid(),{name:String(values.get('name')||'').trim(),lastFour,limit:Number(values.get('limit')),active:values.has('active')});
+      dialog.close(); toast('Cartão salvo.');
     }
     if (form.id === 'invest-form') {
       const id = state.invest || uid();
