@@ -306,15 +306,15 @@ function dayDetails(compactView=false) {
   if (compactView) return `<div class="day-summary"><span><strong>${humanDate(date)}</strong> · ${expenses.length} ${expenses.length === 1 ? 'gasto' : 'gastos'}</span><strong>${expenseMoney(sum(expenses))}</strong></div>
     ${expenses.length ? `<p class="help">${expenses.slice(0,3).map((item) => escape(item.name)+' · '+expenseMoney(item.amount)).join('<br>')}${expenses.length > 3 ? '<br>Veja todos no calendário.' : ''}</p>` : ''}`;
   return `<div class="calculation"><span>Total gasto em ${humanDate(date)}</span><strong class="stat-value negative">− ${brl.format(sum(expenses))}</strong></div>
-    ${allDay.length ? transactionTable(allDay,true) : empty('Nenhum lançamento neste dia.')}
+    ${allDay.length ? `<div class="day-edit-intro"><strong>Lançamentos do dia</strong><span class="muted small">Use <strong>Editar</strong> para ajustar a descrição, o valor ou a data.</span></div>${transactionTable(allDay,true,true)}` : empty('Nenhum lançamento neste dia.')}
     <div class="form-actions">${btn('Adicionar neste dia','add-day','add','primary')}</div>`;
 }
-function transactionTable(list, actions=false) {
+function transactionTable(list, actions=false, calendarView=false) {
   if (!list.length) return empty('Nenhum lançamento neste período.');
   return `<div class="table-wrap"><table><thead><tr><th>Descrição</th><th>Data</th><th>Valor</th>${actions ? '<th>Ações</th>' : ''}</tr></thead><tbody>${list.map((item) => `<tr>
     <td><div class="tx"><span class="tile-icon ${item.kind === 'income' ? 'green' : ''}">${icon(symbols[item.category] || 'receipt_long')}</span><span><strong>${escape(item.name)}</strong><br><span class="muted small">${item.creditCard?escape(cardLabel(item.cardId)):`${escape(item.category)} · ${escape(areaOf(item))}`}${item.isInstallment?` · parcela ${item.installmentIndex}/${item.installmentCount}`:''}</span></span></div></td>
     <td class="nowrap">${item.date.slice(8,10)}/${item.date.slice(5,7)}</td><td class="nowrap ${item.kind==='income' ? 'positive' : 'negative'}">${item.kind==='income' ? '+' : '−'} ${brl.format(item.amount)}</td>
-    ${actions ? `<td>${item.virtual?'<span class="muted small">Agendado</span>':`<div class="controls nowrap" style="justify-content:end;flex-wrap:nowrap">${iconBtn('edit','Editar lançamento','edit-tx',`data-id="${item.id}"`)}<button type="button" class="btn secondary danger delete-row" data-action="delete-tx" data-id="${item.id}">${icon('delete')}Excluir</button></div>`}</td>` : ''}
+    ${actions ? `<td>${item.virtual?'<span class="muted small">Agendado</span>':`<div class="controls nowrap" style="justify-content:end;flex-wrap:nowrap">${calendarView?`<button type="button" class="btn secondary calendar-edit" aria-label="Editar lançamento ${escape(item.name)}" data-action="edit-tx" data-id="${escape(item.id)}">${icon('edit')}Editar</button>`:iconBtn('edit','Editar lançamento','edit-tx',`data-id="${item.id}"`)}<button type="button" class="btn secondary danger delete-row" data-action="delete-tx" data-id="${item.id}">${icon('delete')}Excluir</button></div>`}</td>` : ''}
   </tr>`).join('')}</tbody></table></div>`;
 }
 function stat(title,value,note,glyph,cls='') {
