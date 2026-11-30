@@ -263,7 +263,7 @@ function salaryPage() {
           ${field('Dependentes para IRRF',`<input type="number" name="dependents" min="0" max="99" step="1" required value="${config.dependents}">`)}
           ${field('Data do pagamento',`<input type="date" name="date" value="${config.date}" required>`)}
           ${field('Tipo de trabalho',`<select name="employment"><option value="clt" ${(config.employment||'clt')==='clt'?'selected':''}>Carteira assinada (CLT)</option><option value="autonomo" ${config.employment==='autonomo'?'selected':''}>Sem carteira assinada</option></select>`,'full')}
-          <label class="check full"><input type="checkbox" name="payroll" ${config.payroll?'checked':''}> Estimar descontos de INSS e IRRF</label>
+          <label class="check full"><input type="checkbox" name="payroll" ${config.payroll?'checked':''} ${config.employment==='autonomo'?'disabled':''}> Estimar descontos de INSS e IRRF</label>
         </div>
         <div class="panel-head" style="margin:22px 0 9px">
           <div><h3>Benefícios e adicionais</h3><p class="muted small">Marque Benefício para somar o valor ao pacote. Desmarque se for um adicional tributável pago em dinheiro.</p></div>
