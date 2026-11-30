@@ -117,14 +117,28 @@ function ensureBenefitAreas(config) {
 }
 async function creditSalaryBenefits(date, config) {
   ensureBenefitAreas(config);
-  for (const item of (config?.benefits||[]).filter((entry)=>entry.benefit&&String(entry.name||'').trim()&&entry.amount>0)) {
+  for (const item of (config?.benefits||[]).filter((entry)=>entry.benefit&&String(entry.name||'').trim()&&benefitAmountForMonth(entry,monthOf(date))>0)) {
     const key=benefitKey(item.name);
     const area=benefitAreas().find((entry)=>entry.benefitKey===key);
     if (!area) continue;
     await save('movimento','beneficio-'+monthOf(date)+'-'+key,{
-      name:item.name+' recebido',amount:item.amount,date,category:'Benefícios',kind:'income',area:area.name,source:'benefit-salary',
+      name:item.name+' recebido',amount:benefitAmountForMonth(item,monthOf(date)),date,category:'Benefícios',kind:'income',area:area.name,source:'benefit-salary',
     });
   }
+}
+function businessDaysInMonth(month) {
+  const [year,monthNumber]=month.split('-').map(Number);
+  const days=new Date(Date.UTC(year,monthNumber,0)).getUTCDate();
+  let count=0;
+  for(let day=1;day<=days;day++) {
+    const weekday=new Date(Date.UTC(year,monthNumber-1,day)).getUTCDay();
+    if(weekday!==0&&weekday!==6) count++;
+  }
+  return count;
+}
+function benefitAmountForMonth(item,month) {
+  const value=Number(item.amountMode==='daily'?(item.dailyAmount??item.amount):item.amount)||0;
+  return round(item.amountMode==='daily'?value*businessDaysInMonth(month):value);
 }
 async function saveSalaryPayment(date, config, amount) {
   await save('movimento','salario-'+monthOf(date),{name:'Salário mensal',amount,date,category:'Salário',kind:'income',area:'Conta principal'});
@@ -393,11 +407,15 @@ function salaryDefaults() {
   ]};
 }
 function benefitRow(item, number) {
+  const mode=item.amountMode||'monthly';
+  const amount=mode==='daily'?(item.dailyAmount??item.amount):item.amount;
   return `<div class="benefit">
     ${field('Nome',`<input data-benefit-name maxlength="80" value="${escape(item.name)}" placeholder="Ex. Auxílio-creche" required aria-label="Nome do item ${number}">`)}
-    ${field('Valor (R$)',`<input type="number" data-benefit-value min="0" max="100000000" step=".01" value="${item.amount}" required aria-label="Valor do item ${number}">`)}
+    ${field('Cálculo',`<select data-benefit-mode aria-label="Forma de cálculo do item ${number}"><option value="monthly" ${mode==='monthly'?'selected':''}>Total do mês</option><option value="daily" ${mode==='daily'?'selected':''}>Valor por dia útil</option></select>`)}
+    ${field('Valor (R$)',`<input type="number" data-benefit-value min="0" max="100000000" step=".01" value="${amount}" required aria-label="Valor do item ${number}">`)}
     <label class="check"><input type="checkbox" data-benefit-mark ${item.benefit?'checked':''}> Benefício</label>
     ${iconBtn('delete','Remover item','remove-benefit','','danger')}
+    <p class="help benefit-calculation-hint">${mode==='daily'?'Valor diário × dias úteis do mês (segunda a sexta).':'Informe o total recebido no mês.'}</p>
   </div>`;
 }
 function row(label, value, cls='') {
@@ -445,9 +463,12 @@ function readSalary() {
   return { gross:Number(values.get('gross')),deductions:Number(values.get('deductions')),dependents:Number(values.get('dependents')),
     employment:values.get('employment'),payroll:values.has('payroll')&&values.get('employment')==='clt',
     autoSalary:values.has('autoSalary')&&values.get('employment')==='clt',date:values.get('date'),
-    benefits:[...form.querySelectorAll('.benefit')].map((element) => ({
-      name:$('[data-benefit-name]',element).value.trim(), amount:Number($('[data-benefit-value]',element).value), benefit:$('[data-benefit-mark]',element).checked,
-    })),
+    benefits:[...form.querySelectorAll('.benefit')].map((element) => {
+      const amountMode=$('[data-benefit-mode]',element).value;
+      const inputAmount=Number($('[data-benefit-value]',element).value);
+      const month=monthOf(values.get('date')||today);
+      return {name:$('[data-benefit-name]',element).value.trim(),amount:round(amountMode==='daily'?inputAmount*businessDaysInMonth(month):inputAmount),dailyAmount:amountMode==='daily'?inputAmount:undefined,amountMode,benefit:$('[data-benefit-mark]',element).checked};
+    }),
   };
 }
 function salaryResult() {
@@ -596,11 +617,13 @@ function reportPage() {
   const closingTotal=round(monthlyByArea.reduce((total,row)=>total+row[2],0));
   const monthlyChange=round(closingTotal-openingTotal);
   const benefitNames=new Set(benefitAreas().map((area)=>area.name));
+  const salaryConfig=all('salario')[0];
   const forecasts=Array.from({length:state.projectionMonths},(_,index)=>{
     const month=shiftMonth(state.month,index+1);
     const items=monthTransactions(month);
     const income=amountBy(items,'income');
-    const benefitsReceived=sum(items.filter((item)=>item.kind==='income'&&benefitNames.has(areaOf(item))));
+    const recordedBenefits=items.filter((item)=>item.kind==='income'&&benefitNames.has(areaOf(item)));
+    const benefitsReceived=recordedBenefits.length?sum(recordedBenefits):(salaryConfig?.benefits||[]).filter((item)=>item.benefit).reduce((total,item)=>total+benefitAmountForMonth(item,month),0);
     const expenses=amountBy(items,'expense');
     const installments=sum(items.filter((item)=>item.kind==='expense'&&item.isInstallment));
     const investmentContributions=sum(items.filter((item)=>item.kind==='expense'&&(item.source==='investment-contribution'||item.investmentId)));
@@ -956,6 +979,11 @@ $('#menu').addEventListener('click',() => {
 });
 document.addEventListener('change',(event) => {
   const { id,value } = event.target;
+  if(event.target.matches('[data-benefit-mode]')) {
+    const hint=event.target.closest('.benefit')?.querySelector('.benefit-calculation-hint');
+    if(hint) hint.textContent=value==='daily'?'Valor diário × dias úteis do mês (segunda a sexta).':'Informe o total recebido no mês.';
+    salaryResult();
+  }
   if(event.target.name==='product'&&event.target.closest('#invest-form')) {
     const rate=$('#investment-rate');
     const label=rate?.closest('.field');
