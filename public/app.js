@@ -253,6 +253,7 @@ function row(label, value, cls='') {
 }
 function salaryPage() {
   const config = all('salario')[0] || salaryDefaults();
+  const nextSalary = nextBusinessDay(today,5);
   return head('Salário e benefícios','Calcule o salário líquido, organize os benefícios e registre o pagamento.')+
   `<div class="split">
     <section class="card panel">${panelHead('Dados do salário','Informe os valores mensais em reais.')}
@@ -264,6 +265,8 @@ function salaryPage() {
           ${field('Data do pagamento',`<input type="date" name="date" value="${config.date}" required>`)}
           ${field('Tipo de trabalho',`<select name="employment"><option value="clt" ${(config.employment||'clt')==='clt'?'selected':''}>Carteira assinada (CLT)</option><option value="autonomo" ${config.employment==='autonomo'?'selected':''}>Sem carteira assinada</option></select>`,'full')}
           <label class="check full"><input type="checkbox" name="payroll" ${config.payroll?'checked':''} ${(config.employment||'clt')==='autonomo'?'disabled':''}> Estimar descontos de INSS e IRRF</label>
+          <label class="check full"><input type="checkbox" name="autoSalary" ${config.autoSalary?'checked':''} ${config.employment==='autonomo'?'disabled':''}> Registrar salário automaticamente todo 5º dia útil</label>
+          <p class="help full">Próxima data calculada: ${humanDate(nextSalary)}. O registro acontece quando o app estiver aberto.</p>
         </div>
         <div class="panel-head" style="margin:22px 0 9px">
           <div><h3>Benefícios e adicionais</h3><p class="muted small">Marque Benefício para somar o valor ao pacote. Desmarque se for um adicional tributável pago em dinheiro.</p></div>
@@ -287,7 +290,8 @@ function readSalary() {
   const form = $('#salary-form');
   const values = new FormData(form);
   return { gross:Number(values.get('gross')),deductions:Number(values.get('deductions')),dependents:Number(values.get('dependents')),
-    employment:values.get('employment'),payroll:values.has('payroll')&&values.get('employment')==='clt',date:values.get('date'),
+    employment:values.get('employment'),payroll:values.has('payroll')&&values.get('employment')==='clt',
+    autoSalary:values.has('autoSalary')&&values.get('employment')==='clt',date:values.get('date'),
     benefits:[...form.querySelectorAll('.benefit')].map((element) => ({
       name:$('[data-benefit-name]',element).value.trim(), amount:Number($('[data-benefit-value]',element).value), benefit:$('[data-benefit-mark]',element).checked,
     })),
@@ -302,11 +306,29 @@ function salaryResult() {
     ${row(data.payroll?'INSS':'INSS (não estimado)',data.payroll?brl.format(result.inss):'—')}
     ${row(data.payroll?'IRRF':'IRRF (não estimado)',data.payroll?brl.format(result.irrf):'—')}
     ${row('Outros descontos',brl.format(data.deductions))}
-    ${row('Benefícios',brl.format(result.benefitsTotal),'positive')}
+  ${row('Benefícios',brl.format(result.benefitsTotal),'positive')}
+  ${data.benefits.map((item) => row(escape(item.name),brl.format(item.amount),item.benefit?'positive':'' )).join('')}
     ${row('Líquido + benefícios',brl.format(result.total))}`;
 }
 
 const investmentDefaults = { name:'',product:'Tesouro Direto',initial:1000,monthly:200,months:12,rate:8 };
+function nextBusinessDay(from, target) {
+  const cursor = new Date(from+'T12:00:00Z');
+  const current=fifthBusinessDay(cursor.getUTCFullYear(),cursor.getUTCMonth());
+  return current>=from ? current : fifthBusinessDay(cursor.getUTCFullYear(),cursor.getUTCMonth()+1);
+}
+function fifthBusinessDay(year, monthIndex) {
+  let date = new Date(Date.UTC(year,monthIndex,1,12));
+  let count = 0;
+  while (true) {
+    const weekday = date.getUTCDay();
+    if (weekday !== 0 && weekday !== 6) {
+      count += 1;
+      if (count === 5) return date.toISOString().slice(0,10);
+    }
+    date.setUTCDate(date.getUTCDate()+1);
+  }
+}
 function investmentPage() {
   const chosen = all('investimento').find((item) => item.id === state.invest) || investmentDefaults;
   const saved = all('investimento');
@@ -320,15 +342,16 @@ function investmentPage() {
           ${field('Aporte mensal (R$)',moneyInput('monthly',chosen.monthly))}
           ${field('Prazo em meses',`<input type="number" name="months" min="1" max="600" step="1" value="${chosen.months}" required>`)}
           ${field('Rentabilidade anual (%)',moneyInput('rate',chosen.rate,-99.99,100))}
+          ${field('Simulação para',`<select name="taxMode"><option value="bruta" ${chosen.taxMode!=='liquida'?'selected':''}>Projeção bruta</option><option value="liquida" ${chosen.taxMode==='liquida'?'selected':''}>Projeção líquida estimada</option></select>`)}
         </div>
-        <p class="help">Use a taxa anual efetiva. Em CDB ou CDI, informe a taxa anual que deseja simular em vez de preencher o percentual do CDI. Ações também aceitam taxa negativa.</p>
+        <p class="help">Use a taxa anual efetiva. CDB e CDI aceitam a rentabilidade anual projetada. Ações também aceitam taxa negativa. A estimativa líquida é simplificada e não reproduz regras específicas de cada produto.</p>
         <div class="form-actions">${state.invest ? btn('Novo cenário','new-invest','add') : ''}<button class="btn primary">${icon('save')} Salvar cenário</button></div>
         <p class="error" id="invest-error" role="alert"></p></form>
       </section>
       <section class="card panel">${panelHead('Projeção','Crescimento do saldo com aportes no fim de cada mês.')}
         <div id="investment-result"></div>
         <canvas class="chart" id="investment-chart" role="img" aria-label="Evolução do saldo simulado ao longo dos meses"></canvas>
-        <p class="help">Projeções hipotéticas, em valores brutos. Impostos, taxas, inflação e variações de mercado ficam fora do cálculo.</p>
+        <p class="help" id="investment-note"></p>
       </section>
     </div>
     <section class="card panel">${panelHead('Cenários salvos','Compare o valor aportado, o rendimento e o saldo final de cada cenário.')}
@@ -338,25 +361,36 @@ function investmentPage() {
         return `<tr><td><strong>${escape(entry.name)}</strong><br><span class="muted small">${entry.product} · ${entry.rate.toLocaleString('pt-BR')}% a.a.</span></td>
           <td class="nowrap">${entry.months} meses</td><td class="nowrap">${brl.format(invested)}</td><td class="nowrap ${profit<0?'negative':'positive'}">${brl.format(profit)}</td><td class="nowrap">${brl.format(final)}</td>
           <td><div class="controls nowrap" style="justify-content:end;flex-wrap:nowrap">${iconBtn('edit','Editar cenário','edit-invest',`data-id="${entry.id}"`)}${iconBtn('delete','Excluir cenário','delete-invest',`data-id="${entry.id}"`,'danger')}</div></td></tr>`;
-      }).join('')}</tbody></table></div>` : empty('Salve pelo menos dois cenários para comparar os resultados.')}
+      }).join('')}</tbody></table></div>` : empty('Salve um cenário para acompanhar a projeção e comparar outros quando quiser.')}
     </section>`;
 }
 function readInvestment() {
   const form = new FormData($('#invest-form'));
   const product = form.get('product');
   return { name:form.get('name').trim() || product,product,initial:Number(form.get('initial')),monthly:Number(form.get('monthly')),
-    months:Number(form.get('months')),rate:Number(form.get('rate')) };
+    months:Number(form.get('months')),rate:Number(form.get('rate')),taxMode:form.get('taxMode') };
 }
 function investmentResult() {
   const form = $('#invest-form');
   if (![...form.elements].every((element) => element.validity.valid)) return;
   const data = readInvestment();
   const { final, invested, profit, values } = projection(data);
-  $('#investment-result').innerHTML = `<div class="calculation"><span>Saldo projetado em ${data.months} ${data.months===1?'mês':'meses'}</span><strong class="stat-value">${brl.format(final)}</strong></div>
-    ${row('Total aportado',brl.format(invested))}${row('Rendimento projetado',brl.format(profit),profit<0?'negative':'positive')}`;
+  const taxEstimate = data.taxMode === 'liquida' && ['CDB','CDI','Tesouro Direto','CLIC'].includes(data.product);
+  const holdingMonths = data.months;
+  const incomeTax = taxEstimate ? (holdingMonths <= 6 ? .225 : holdingMonths <= 12 ? .20 : holdingMonths <= 24 ? .175 : .15) : 0;
+  const finalAfterTax = round(invested + profit * (1-incomeTax));
+  const displayedFinal = taxEstimate ? finalAfterTax : final;
+  const displayedProfit = round(displayedFinal-invested);
+  $('#investment-result').innerHTML = `<div class="calculation"><span>Saldo projetado em ${data.months} ${data.months===1?'mês':'meses'}</span><strong class="stat-value">${brl.format(displayedFinal)}</strong></div>
+    ${row('Total aportado',brl.format(invested))}${row('Rendimento projetado',brl.format(displayedProfit),displayedProfit<0?'negative':'positive')}
+    ${taxEstimate ? row('Saldo após IR estimado',brl.format(displayedFinal)) : ''}`;
+  $('#investment-result .stat-value').textContent = brl.format(displayedFinal);
+  $('#investment-note').textContent = data.taxMode === 'liquida'
+    ? (taxEstimate ? 'Estimativa simplificada com IR regressivo sobre o rendimento. Não inclui IOF, taxas ou inflação. CDB, CDI e Tesouro têm tratamento tributário diferente.' : 'Simulação líquida aproximada. Ações, Porquinho e outros produtos podem ter tributos e taxas diferentes, não estimados aqui.')
+    : 'Projeção bruta. Impostos, taxas e inflação não estão incluídos.';
   const canvas = $('#investment-chart');
   canvas.setAttribute('aria-label','Saldo inicial de '+brl.format(data.initial)+' e saldo final de '+brl.format(final));
-  drawChart(canvas,[{values,color:'#477357'}],progressLabels(data.months,'mês'));
+  drawChart(canvas,[{values,color:'#255a78'}],progressLabels(data.months,'mês'));
 }
 
 function reportPage() {
@@ -490,16 +524,20 @@ function showDialog(markup) {
 function transactionDialog(item = {}) {
   if (!localAccount && !state.demo) { toast('Crie uma conta local ou abra a demonstração.'); return; }
   const { id='', name='', amount, date=state.month===currentMonth?today:state.month+'-01', category='Alimentação', kind='expense' } = item;
+  const salaryConfig = all('salario')[0];
+  const salaryResultSaved = salaryConfig ? salary(salaryConfig) : null;
   const extraCategories = [...new Set([...categories, ...all('movimento').map((entry) => entry.category), category])];
   showDialog(`<form id="tx-form" data-id="${id}">
     <div class="panel-head"><h2 id="dialog-title">${id ? 'Editar lançamento' : 'Novo lançamento'}</h2>${iconBtn('close','Fechar','close')}</div>
     <div class="grid-fields">
       ${field('Descrição',`<input name="name" maxlength="100" required autofocus value="${escape(name)}" placeholder="Ex. Supermercado">`,'full')}
       ${field('Tipo',`<select name="kind"><option value="expense" ${kind==='expense'?'selected':''}>Despesa</option><option value="income" ${kind==='income'?'selected':''}>Receita</option></select>`)}
+      ${salaryConfig ? field('Tipo',`<select name="kind"><option value="expense" ${kind==='expense'?'selected':''}>Despesa</option><option value="income" ${kind==='income'?'selected':''}>Receita</option><option value="salary">Salário salvo</option></select>`) : ''}
+      ${!salaryConfig ? field('Tipo',`<select name="kind"><option value="expense" ${kind==='expense'?'selected':''}>Despesa</option><option value="income" ${kind==='income'?'selected':''}>Receita</option></select>`) : ''}
       ${field('Valor (R$)',moneyInput('amount',amount,.01))}
       ${field('Data',`<input type="date" name="date" min="1900-01-01" max="2199-12-31" value="${date}" required>`)}
       ${field('Categoria',`<input name="category" list="category-list" maxlength="50" required value="${escape(category)}"><datalist id="category-list">${options(extraCategories,'')}</datalist>`)}
-    </div><p class="error" role="alert"></p>
+    </div><div id="saved-salary-detail" class="help">${salaryConfig?'': ''}</div><p class="error" role="alert"></p>
     <div class="form-actions">${btn('Cancelar','close')}<button class="btn primary">${icon('save')} Salvar lançamento</button></div>
     </form>`);
 }
@@ -600,10 +638,12 @@ const handlers = {
     const data = readSalary();
     const result = salary(data);
     if (result.net <= 0) { toast('Preencha um salário líquido positivo antes de registrar.'); return; }
-    const id = 'salario-' + monthOf(data.date);
-    const existing = all('movimento').find((item) => item.id===id);
-    transactionDialog({ id, name:'Salário mensal', amount:result.net, date:data.date, category:'Salário', kind:'income' });
-    $('#dialog-title').textContent = existing ? 'Atualizar salário do mês' : 'Registrar salário líquido';
+    void save('salario','config',data).then(() => {
+      if (data.autoSalary) return saveNextSalary(data,result.net);
+      const id = 'salario-' + monthOf(data.date);
+      return save('movimento',id,{name:'Salário mensal',amount:result.net,date:data.date,category:'Salário',kind:'income'});
+    }).then(() => { render(); toast('Salário, benefícios e recebimento salvos.'); })
+      .catch((error) => toast(error.message));
   },
 };
 $('#theme-toggle').addEventListener('click',handlers.theme);
@@ -618,6 +658,21 @@ $('#menu').addEventListener('click',() => {
 });
 document.addEventListener('change',(event) => {
   const { id,value } = event.target;
+  if (event.target.name === 'kind' && value === 'salary') {
+    const config=all('salario')[0];
+    if (config) {
+      const values=salary(config);
+      const form=$('#tx-form');
+      form.elements.name.value='Salário mensal';
+      form.elements.amount.value=values.net.toFixed(2);
+      form.elements.category.value='Salário';
+      form.elements.kind.value='salary';
+      form.elements.date.value=config.autoSalary?nextBusinessDay(today,5):config.date;
+      $('#saved-salary-detail').textContent=config.benefits.map((item)=>item.name+' '+brl.format(item.amount)).join(' · ');
+    }
+  } else if (event.target.name === 'kind') {
+    $('#saved-salary-detail').textContent='';
+  }
   if (id === 'employment') {
     const payroll = $('[name="payroll"]');
     const isClt = value === 'clt';
@@ -682,6 +737,7 @@ document.addEventListener('submit',async (event) => {
       transaction.amount = Number(transaction.amount);
       transaction.name = transaction.name.trim();
       transaction.category = transaction.category.trim();
+      if (transaction.kind === 'salary') transaction.kind = 'income';
       if (!transaction.name || !transaction.category) throw new Error('Informe a descrição e a categoria.');
       await save('movimento',form.dataset.id || uid(),transaction);
       if (state.page === 'calendario') { state.calMonth=monthOf(transaction.date); state.day=transaction.date; }
@@ -712,6 +768,12 @@ document.addEventListener('submit',async (event) => {
   } catch (fault) { error.textContent = fault.message; }
   finally { submit.disabled = false; }
 });
+async function saveNextSalary(config, amount) {
+  const date=nextBusinessDay(today,5);
+  const id='salario-'+monthOf(date);
+  const existing=all('movimento').find((item)=>item.id===id);
+  if (!existing) await save('movimento',id,{name:'Salário mensal',amount,date,category:'Salário',kind:'income'});
+}
 let resize;
 window.addEventListener('resize',() => {
   clearTimeout(resize);

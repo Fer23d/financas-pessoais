@@ -28,10 +28,11 @@ function validate(type, data) {
     return { gross, deductions, dependents, payroll:employment === 'autonomo' ? false : payroll, employment:employment || 'clt', date, benefits: benefits.map(({name, amount, benefit}) => ({ name: name.trim(), amount, benefit })) };
   }
   if (type === 'investimento') {
-    const { name, product, initial, monthly, months, rate } = data;
+    const { name, product, initial, monthly, months, rate, taxMode } = data;
     if (!string(name, 100) || !types.includes(product) || !money(initial) || !money(monthly)
-      || !Number.isInteger(months) || !number(months, 1, 600) || !number(rate, -99.99, 100)) return null;
-    return { name: name.trim(), product, initial, monthly, months, rate };
+      || !Number.isInteger(months) || !number(months, 1, 600) || !number(rate, -99.99, 100)
+      || (taxMode !== undefined && !['bruta','liquida'].includes(taxMode))) return null;
+    return { name: name.trim(), product, initial, monthly, months, rate, taxMode:taxMode || 'bruta' };
   }
   return null;
 }
