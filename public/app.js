@@ -43,6 +43,15 @@ const state = {
   page:'inicio', owner:null, records:[], demo:false, month:currentMonth, calMonth:currentMonth, day:today,
   compare:shiftMonth(currentMonth, -1), filter:'all', invest:null, fault:'', authMode:'entrar',
 };
+function updateThemeButton() {
+  const dark = document.documentElement.dataset.theme === 'dark';
+  const button = $('#theme-toggle');
+  if (!button) return;
+  button.innerHTML = icon(dark ? 'light_mode' : 'dark_mode');
+  button.setAttribute('aria-label', dark ? 'Ativar modo claro' : 'Ativar modo escuro');
+  button.title = dark ? 'Ativar modo claro' : 'Ativar modo escuro';
+  button.setAttribute('aria-pressed',String(dark));
+}
 const uid = () => crypto.randomUUID();
 const all = (type) => state.records.filter((item) => item.type === type);
 const monthTransactions = (month) => all('movimento').filter((item) => monthOf(item.date) === month);
@@ -418,6 +427,7 @@ function overviewChart() {
   drawChart($('#flow'),lines,progressLabels(length-1));
 }
 function render() {
+  updateThemeButton();
   $('#crumb').textContent = sections[state.page][0];
   $('#nav').innerHTML = '<p class="nav-label">MENU PRINCIPAL</p>' + Object.entries(sections).map(([key,[label,glyph]]) =>
     `<a class="nav-item ${key===state.page?'active':''}" href="#${key}" ${key===state.page?'aria-current="page"':''} aria-label="${label}" title="${label}">${icon(glyph)}<span>${label}</span></a>`).join('');
@@ -509,6 +519,13 @@ function calendarOffset(by) {
   $(`[data-action="${by<0?'previous-month':'next-month'}"]`)?.focus();
 }
 const handlers = {
+  theme: () => {
+    const root = document.documentElement;
+    const theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    root.dataset.theme = theme;
+    try { localStorage.setItem('bolso-theme',theme); } catch {}
+    updateThemeButton();
+  },
   add: () => transactionDialog(),
   'add-day': () => transactionDialog({date:state.day}),
   'edit-tx': (node) => transactionDialog(all('movimento').find((item) => item.id===node.dataset.id)),
@@ -558,6 +575,7 @@ const handlers = {
     $('#dialog-title').textContent = existing ? 'Atualizar salário do mês' : 'Registrar salário líquido';
   },
 };
+$('#theme-toggle').addEventListener('click',handlers.theme);
 document.addEventListener('click',(event) => {
   const node = event.target.closest('[data-action]');
   if (node) handlers[node.dataset.action]?.(node);
