@@ -148,6 +148,13 @@ const balanceAt = (area, month) => round((all('area').find((item)=>item.name===a
   + allTransactions().filter((item)=>areaOf(item)===area && item.date<monthEnd(month)).reduce((total,item)=>total+(item.kind==='income'?1:-1)*item.amount,0));
 const balanceAtMonth = (month) => round(all('area').reduce((total,item)=>total+item.balance,0)
   + allTransactions().filter((item)=>item.date<monthEnd(month)).reduce((total,item)=>total+(item.kind==='income'?1:-1)*item.amount,0));
+const balanceAtMonthWithoutBenefits = (month) => {
+  const fixedAreas=all('area').filter((item)=>!item.benefit);
+  const fixedAreaNames=new Set(fixedAreas.map((item)=>item.name));
+  return round(fixedAreas.reduce((total,item)=>total+item.balance,0)
+    +allTransactions().filter((item)=>item.date<monthEnd(month)&&fixedAreaNames.has(areaOf(item)))
+      .reduce((total,item)=>total+(item.kind==='income'?1:-1)*item.amount,0));
+};
 const totalBalance = () => {
   const opening=all('area').reduce((total,item)=>total+item.balance,0);
   return round(opening+transactionsThrough(today).reduce((total,item)=>total+(item.kind==='income'?1:-1)*item.amount,0));
@@ -343,7 +350,7 @@ function overview() {
       <div class="split">
         <section class="card panel">${panelHead('Fluxo do mês','Evolução acumulada de receitas e despesas')}
           <div class="legend"><span><i class="dot green"></i> Receitas</span><span><i class="dot rose"></i> Despesas</span></div>
-          <canvas class="chart" id="flow" role="img" aria-label="Receitas acumuladas ${brl.format(inc)} e despesas acumuladas ${brl.format(-exp)} no mês"></canvas>
+          <div class="chart-wrap"><canvas class="chart" id="flow" role="img" tabindex="0" aria-label="Receitas e despesas acumuladas no mês. Passe o cursor ou use as setas para explorar cada dia."></canvas><div class="chart-tooltip" id="flow-tooltip" role="status" aria-live="polite" hidden></div></div>
         </section>
         <section class="card panel">${panelHead('Calendário de gastos','Selecione um dia para ver os detalhes','<a class="text-btn" href="#calendario">Ver calendário</a>')}
           ${calendar()}${dayDetails(true)}
@@ -595,7 +602,7 @@ function reportPage() {
     const expenses=amountBy(items,'expense');
     const installments=sum(items.filter((item)=>item.kind==='expense'&&item.isInstallment));
     const investmentContributions=sum(items.filter((item)=>item.kind==='expense'&&(item.source==='investment-contribution'||item.investmentId)));
-    return {month,installments,investmentContributions,otherExpenses:round(expenses-installments-investmentContributions),income,monthlyBalance:round(income-expenses),closing:balanceAtMonth(month)};
+    return {month,installments,investmentContributions,otherExpenses:round(expenses-installments-investmentContributions),income,monthlyBalance:round(income-expenses),fixedClosing:balanceAtMonthWithoutBenefits(month),closing:balanceAtMonth(month)};
   });
   const list = [...new Set([...base,...prior].filter((x) => x.kind==='expense').map((x) => x.category))]
     .sort((a,b) => costs(base,b)+costs(prior,b)-costs(base,a)-costs(prior,a));
@@ -620,8 +627,8 @@ function reportPage() {
     </section>
     <section class="card panel">${panelHead('Projeção dos próximos meses','Compras parceladas e aportes mensais reduzem o saldo previsto nos meses correspondentes.')}
       <div class="controls projection-controls">${field('Meses para projetar',`<select id="projection-months">${[3,6,12,24,60].map((months)=>`<option value="${months}" ${state.projectionMonths===months?'selected':''}>${months} meses</option>`).join('')}</select>`)}</div>
-      <div class="table-wrap"><table><thead><tr><th>Mês</th><th>Parcelas no cartão</th><th>Aportes de investimento</th><th>Outras despesas</th><th>Receitas registradas</th><th>Saldo do mês</th><th>Saldo acumulado</th></tr></thead><tbody>
-      ${forecasts.map((item)=>`<tr><td class="nowrap" style="text-transform:capitalize">${fmtMonth(item.month)}</td><td class="nowrap">${expenseMoney(item.installments)}</td><td class="nowrap">${expenseMoney(item.investmentContributions)}</td><td class="nowrap">${expenseMoney(item.otherExpenses)}</td><td class="nowrap">${brl.format(item.income)}</td><td class="nowrap ${item.monthlyBalance<0?'negative':'positive'}">${brl.format(item.monthlyBalance)}</td><td class="nowrap ${item.closing<0?'negative':'positive'}">${brl.format(item.closing)}</td></tr>`).join('')}
+      <div class="table-wrap"><table><thead><tr><th>Mês</th><th>Parcelas no cartão</th><th>Aportes de investimento</th><th>Outras despesas</th><th>Receitas registradas</th><th>Saldo do mês</th><th>Saldo fixo</th><th>Saldo acumulado</th></tr></thead><tbody>
+      ${forecasts.map((item)=>`<tr><td class="nowrap" style="text-transform:capitalize">${fmtMonth(item.month)}</td><td class="nowrap">${expenseMoney(item.installments)}</td><td class="nowrap">${expenseMoney(item.investmentContributions)}</td><td class="nowrap">${expenseMoney(item.otherExpenses)}</td><td class="nowrap">${brl.format(item.income)}</td><td class="nowrap ${item.monthlyBalance<0?'negative':'positive'}">${brl.format(item.monthlyBalance)}</td><td class="nowrap ${item.fixedClosing<0?'negative':''}">${brl.format(item.fixedClosing)}</td><td class="nowrap ${item.closing<0?'negative':'positive'}">${brl.format(item.closing)}</td></tr>`).join('')}
       </tbody></table></div>
       <p class="help">A projeção considera as movimentações e parcelas cadastradas. Inclua rendas e despesas futuras para estimar o saldo com mais precisão.</p>
     </section>
@@ -637,7 +644,8 @@ function reportPage() {
 }
 
 
-function drawChart(canvas, series, labels) {
+const chartInteractions=new WeakMap();
+function drawChart(canvas, series, labels, interaction=null) {
   if (!canvas) return;
   const width = canvas.clientWidth, height = canvas.clientHeight;
   if (!width || !height) return;
@@ -645,7 +653,7 @@ function drawChart(canvas, series, labels) {
   canvas.width = Math.round(width * scale);
   canvas.height = Math.round(height * scale);
   const ctx = canvas.getContext('2d');
-  ctx.scale(scale,scale);
+  ctx.setTransform(scale,0,0,scale,0,0);
   const raw = Math.max(0,...series.flatMap((line) => line.values));
   const base = Math.pow(10,Math.floor(Math.log10(raw / 4 || 1)));
   const step = ([1,2,2.5,5,10].find((n) => n*base >= raw / 4) || 10)*base;
@@ -654,26 +662,74 @@ function drawChart(canvas, series, labels) {
   const top = 12, bottom = height-28, left = 52, right = width-18;
   const x = (i) => left+i*(right-left)/Math.max(1,length-1);
   const y = (value) => bottom-value*(bottom-top)/max;
-  ctx.font = '11px DM Sans, sans-serif';
-  ctx.textAlign = 'right';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#69667d';
-  for (let i=0;i<=4;i++) {
-    const value = step*i;
-    ctx.strokeStyle = '#ebeaf1';
-    ctx.beginPath(); ctx.moveTo(left,y(value)); ctx.lineTo(right,y(value)); ctx.stroke();
-    ctx.fillText('R$ '+compact.format(value),left-6,y(value),left-7);
-  }
-  ctx.textAlign = 'center';
-  for (const [i,label] of labels) ctx.fillText(label,x(i),bottom+16,46);
-  for (const line of series) {
-    const plot = () => line.values.forEach((value,i) => i ? ctx.lineTo(x(i),y(value)) : ctx.moveTo(x(0),y(value)));
-    if (line.fill) {
-      ctx.beginPath(); plot(); ctx.lineTo(right,bottom); ctx.lineTo(left,bottom); ctx.closePath();
-      ctx.fillStyle = line.fill; ctx.fill();
+  const paint=(activeIndex=null)=>{
+    ctx.setTransform(scale,0,0,scale,0,0);
+    ctx.clearRect(0,0,width,height);
+    ctx.font = '11px DM Sans, sans-serif';
+    ctx.textAlign = 'right'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#69667d';
+    for (let i=0;i<=4;i++) {
+      const value=step*i;
+      ctx.strokeStyle='#ebeaf1'; ctx.beginPath(); ctx.moveTo(left,y(value)); ctx.lineTo(right,y(value)); ctx.stroke();
+      ctx.fillText('R$ '+compact.format(value),left-6,y(value),left-7);
     }
-    ctx.beginPath(); plot(); ctx.strokeStyle = line.color; ctx.lineWidth = 2.5; ctx.lineJoin = 'round'; ctx.stroke();
-  }
+    ctx.textAlign='center';
+    for(const [i,label] of labels) ctx.fillText(label,x(i),bottom+16,46);
+    for(const line of series) {
+      const plot=()=>line.values.forEach((value,i)=>i?ctx.lineTo(x(i),y(value)):ctx.moveTo(x(0),y(value)));
+      if(line.fill) { ctx.beginPath(); plot(); ctx.lineTo(right,bottom); ctx.lineTo(left,bottom); ctx.closePath(); ctx.fillStyle=line.fill; ctx.fill(); }
+      ctx.beginPath(); plot(); ctx.strokeStyle=line.color; ctx.lineWidth=2.5; ctx.lineJoin='round'; ctx.stroke();
+    }
+    if(activeIndex!==null) {
+      ctx.beginPath(); ctx.moveTo(x(activeIndex),top); ctx.lineTo(x(activeIndex),bottom); ctx.strokeStyle='#8b98a2'; ctx.lineWidth=1; ctx.setLineDash([3,3]); ctx.stroke(); ctx.setLineDash([]);
+      for(const line of series) { ctx.beginPath(); ctx.arc(x(activeIndex),y(line.values[activeIndex]),4,0,Math.PI*2); ctx.fillStyle=line.color; ctx.fill(); ctx.strokeStyle='#fff'; ctx.lineWidth=1.5; ctx.stroke(); }
+    }
+  };
+  paint();
+  if(!interaction) return;
+  const tooltip=document.getElementById(interaction.tooltipId);
+  if(!tooltip) return;
+  const model={width,height,left,right,top,bottom,x,y,length,series,pointLabels:interaction.pointLabels,paint,tooltip,activeIndex:0};
+  chartInteractions.set(canvas,model);
+  canvas.tabIndex=0;
+  canvas.setAttribute('aria-describedby',interaction.tooltipId);
+  const showPoint=(index,pointX,pointY)=>{
+    const current=chartInteractions.get(canvas);
+    if(!current) return;
+    current.activeIndex=Math.max(0,Math.min(current.length-1,index));
+    current.paint(current.activeIndex);
+    const day=current.pointLabels[current.activeIndex];
+    const rows=current.series.map((line)=>{
+      const amount=line.values[current.activeIndex];
+      const value=line.kind==='expense'?(amount===0?brl.format(0):`− ${brl.format(amount)}`):`+ ${brl.format(amount)}`;
+      return `<div class="chart-tooltip-row"><span><i style="background:${line.color}"></i>${escape(line.name)}</span><strong class="${line.kind==='expense'&&amount>0?'negative':''}">${value}</strong></div>`;
+    }).join('');
+    current.tooltip.innerHTML=`<strong>${escape(day)}</strong>${rows}`;
+    current.tooltip.hidden=false;
+    current.tooltip.style.left=Math.max(4,Math.min(pointX+9,current.width-196))+'px';
+    current.tooltip.style.top=Math.max(4,Math.min(pointY-58,current.height-84))+'px';
+    canvas.setAttribute('aria-label',`Fluxo do mês, ${day}. ${current.series.map((line)=>`${line.name} ${line.kind==='expense'&&line.values[current.activeIndex]!==0?'menos ':''}${brl.format(line.values[current.activeIndex])}`).join('; ')}`);
+  };
+  const hidePoint=()=>{const current=chartInteractions.get(canvas);if(current){current.tooltip.hidden=true;current.paint();}};
+  if(canvas.dataset.interactiveBound) return;
+  canvas.dataset.interactiveBound='true';
+  canvas.addEventListener('pointermove',(event)=>{
+    const current=chartInteractions.get(canvas);if(!current)return;
+    const rect=canvas.getBoundingClientRect();
+    const pointX=event.clientX-rect.left,pointY=event.clientY-rect.top;
+    const index=Math.round((pointX-current.left)/(current.right-current.left)*Math.max(1,current.length-1));
+    showPoint(index,pointX,pointY);
+  });
+  canvas.addEventListener('pointerleave',hidePoint);
+  canvas.addEventListener('focus',()=>{const current=chartInteractions.get(canvas);if(current)showPoint(current.activeIndex,current.x(current.activeIndex),current.y(current.series[0].values[current.activeIndex]));});
+  canvas.addEventListener('blur',hidePoint);
+  canvas.addEventListener('keydown',(event)=>{
+    if(!['ArrowLeft','ArrowRight','Home','End','Escape'].includes(event.key))return;
+    const current=chartInteractions.get(canvas);if(!current)return;
+    if(event.key==='Escape'){hidePoint();return;}
+    event.preventDefault();
+    const next=event.key==='Home'?0:event.key==='End'?current.length-1:current.activeIndex+(event.key==='ArrowRight'?1:-1);
+    showPoint(next,current.x(Math.max(0,Math.min(current.length-1,next))),current.y(current.series[0].values[Math.max(0,Math.min(current.length-1,next))]));
+  });
 }
 function progressLabels(length, prefix) {
   return [...new Set([0,.25,.5,.75,1].map((fraction) => Math.round(length*fraction)))].map((index) =>
@@ -682,11 +738,11 @@ function progressLabels(length, prefix) {
 function overviewChart() {
   const list = monthTransactions(state.month);
   const length = new Date(parseDate(shiftMonth(state.month,1)+'-01').getTime()-86400000).getUTCDate();
-  const lines = [['income','#10876d','#0aa88712'],['expense','#d35a78']].map(([kind,color,fill]) => {
+  const lines = [['income','#10876d','#0aa88712','Receitas'],['expense','#d35a78',null,'Despesas']].map(([kind,color,fill,name]) => {
     const values = Array.from({length},(_,i) => sum(list.filter((item) => item.kind === kind && Number(item.date.slice(8)) <= i+1)));
-    return { color,fill,values };
+    return { color,fill,values,name,kind };
   });
-  drawChart($('#flow'),lines,progressLabels(length-1));
+  drawChart($('#flow'),lines,progressLabels(length-1),{tooltipId:'flow-tooltip',pointLabels:Array.from({length},(_,i)=>humanDate(dayStamp(state.month,i+1)))});
 }
 function render() {
   updateThemeButton();
