@@ -20,11 +20,12 @@ function validate(type, data) {
     return { name: name.trim(), amount: Math.round(amount * 100) / 100, date, category: category.trim(), kind };
   }
   if (type === 'salario') {
-    const { gross, deductions, dependents, benefits, payroll, date } = data;
+    const { gross, deductions, dependents, benefits, payroll, employment, date } = data;
     if (!money(gross) || !money(deductions) || !Number.isInteger(dependents) || !number(dependents, 0, 99)
-      || !Array.isArray(benefits) || benefits.length > 30 || typeof payroll !== 'boolean' || !validDate(date)) return null;
+      || !Array.isArray(benefits) || benefits.length > 30 || typeof payroll !== 'boolean'
+      || (employment !== undefined && !['clt','autonomo'].includes(employment)) || !validDate(date)) return null;
     if (benefits.some((item) => !item || !string(item.name, 80) || !money(item.amount) || typeof item.benefit !== 'boolean')) return null;
-    return { gross, deductions, dependents, payroll, date, benefits: benefits.map(({name, amount, benefit}) => ({ name: name.trim(), amount, benefit })) };
+    return { gross, deductions, dependents, payroll:employment === 'autonomo' ? false : payroll, employment:employment || 'clt', date, benefits: benefits.map(({name, amount, benefit}) => ({ name: name.trim(), amount, benefit })) };
   }
   if (type === 'investimento') {
     const { name, product, initial, monthly, months, rate } = data;

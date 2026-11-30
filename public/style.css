@@ -144,3 +144,20 @@ label.field { display:grid; gap:5px; align-content:start; font-size:.89rem; font
 .theme-toggle .symbol { font-size:20px }
 :root[data-theme=dark] .theme-toggle { background:#293640; color:#d2e4ef; border-color:#46545f }
 :root[data-theme=dark] .period { color-scheme:dark }
+.password-field { position:relative }
+.password-field input { padding-right:48px }
+.password-toggle { position:absolute; inset:4px 5px 4px auto; width:37px; border:0; border-radius:8px; background:transparent; color:var(--sub); display:grid; place-items:center }
+.password-toggle:hover { background:#e9eef2; color:var(--primary) }
+:root[data-theme=dark] .password-toggle:hover { background:#303d47; color:#d2e4ef }
+:root[data-theme=dark] { --ink:#f0f4f7; --sub:#c0cbd4; --muted:#aab6c0; --line:#3b4852; --primary:#8ec5e2; --sidebar:#1c242b; background:#151b20 }
+:root[data-theme=dark] body,:root[data-theme=dark] .workspace,:root[data-theme=dark] main { background:#151b20 }
+:root[data-theme=dark] .card,:root[data-theme=dark] .topbar,:root[data-theme=dark] .dialog { background:#202a32; border-color:#3c4852; color:#f0f4f7 }
+:root[data-theme=dark] .stat-label,:root[data-theme=dark] .subtitle,:root[data-theme=dark] .muted,:root[data-theme=dark] .help { color:#c0cbd4 }
+:root[data-theme=dark] .nav-item.active { background:#263b49; color:#d2edfa }
+:root[data-theme=dark] .day.has,:root[data-theme=dark] .calculation,:root[data-theme=dark] .demo { background:#293b48; color:#e2f1f8; border-color:#465c6b }
+:root[data-theme=dark] .secondary,:root[data-theme=dark] .icon-btn,:root[data-theme=dark] input,:root[data-theme=dark] select,:root[data-theme=dark] .period { background:#28343d; border-color:#4a5964; color:#f0f4f7 }
+:root[data-theme=dark] .theme-toggle { background:#344956; color:#e1f2fa; border-color:#536d7b }
+:root[data-theme=dark] .empty { background:#252f37; border-color:#53616b; color:#c0cbd4 }
+:root[data-theme=dark] td,:root[data-theme=dark] th,:root[data-theme=dark] .day-summary,:root[data-theme=dark] .profile,:root[data-theme=dark] .privacy { border-color:#3c4852 }
+:root[data-theme=dark] .privacy strong,:root[data-theme=dark] .profile strong,:root[data-theme=dark] .brand { color:#f0f4f7 }
+:root[data-theme=dark] .privacy small,:root[data-theme=dark] .profile small,:root[data-theme=dark] .brand small,:root[data-theme=dark] .nav-label { color:#c0cbd4 }

@@ -43,6 +43,12 @@ const state = {
   page:'inicio', owner:null, records:[], demo:false, month:currentMonth, calMonth:currentMonth, day:today,
   compare:shiftMonth(currentMonth, -1), filter:'all', invest:null, fault:'', authMode:'entrar',
 };
+const STORAGE_KEY = 'bolso-local-v1';
+const readLocal = () => {
+  try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}'); }
+  catch { return {}; }
+};
+const writeLocal = (value) => localStorage.setItem(STORAGE_KEY,JSON.stringify(value));
 function updateThemeButton() {
   const dark = document.documentElement.dataset.theme === 'dark';
   const button = $('#theme-toggle');
@@ -84,6 +90,7 @@ function sampleData() {
 }
 let samples = sampleData();
 let accountRecords = [];
+let localAccount = null;
 let dismiss;
 function toast(message) {
   $('#toast').textContent = message;
@@ -98,21 +105,29 @@ async function api(path, init) {
   return data;
 }
 async function save(type, id, data) {
-  if (!state.demo && !state.owner) throw new Error('Entre para salvar na sua conta.');
-  const record = state.demo ? {...data,type,id} : await api('/api/'+type+'/'+id, {method:'PUT',body:JSON.stringify(data)});
+  if (!state.demo && !localAccount) throw new Error('Entre na sua conta para salvar.');
+  const record = {...data,type,id};
+  if (state.demo) samples = [...samples.filter((item) => item.type !== type || item.id !== id), record];
+  else {
+    localAccount.records = [...accountRecords.filter((item) => item.type !== type || item.id !== id),record];
+    accountRecords = localAccount.records;
+    writeLocal({...readLocal(),accounts:{...readLocal().accounts,[localAccount.email]:localAccount}});
+  }
   state.records = [...state.records.filter((item) => item.type !== type || item.id !== id), record];
-  if (state.demo) samples = state.records;
-  else accountRecords = state.records;
 }
 async function remove(type,id) {
-  if (!state.demo) await api('/api/'+type+'/'+id, {method:'DELETE'});
   state.records = state.records.filter((item) => item.type !== type || item.id !== id);
   if (state.demo) samples = state.records;
-  else accountRecords = state.records;
+  else if (localAccount) {
+    localAccount.records = state.records;
+    accountRecords = state.records;
+    writeLocal({...readLocal(),accounts:{...readLocal().accounts,[localAccount.email]:localAccount}});
+  }
 }
 function toggleDemo(on) {
   state.demo = on;
   state.records = on ? samples : accountRecords;
+  if (on) localAccount = null;
   const url = new URL(location.href);
   if (on) url.searchParams.set('demo','1');
   else url.searchParams.delete('demo');
@@ -219,7 +234,7 @@ function calendarPage() {
 }
 
 function salaryDefaults() {
-  return { gross:0,deductions:0,dependents:0,payroll:true,date:today,benefits:[
+  return { gross:0,deductions:0,dependents:0,payroll:true,employment:'clt',date:today,benefits:[
     {name:'Alimentação',amount:0,benefit:true},
     {name:'Premiação',amount:0,benefit:true},
     {name:'Transporte',amount:0,benefit:true},
@@ -247,7 +262,8 @@ function salaryPage() {
           ${field('Outros descontos (R$)',moneyInput('deductions',config.deductions))}
           ${field('Dependentes para IRRF',`<input type="number" name="dependents" min="0" max="99" step="1" required value="${config.dependents}">`)}
           ${field('Data do pagamento',`<input type="date" name="date" value="${config.date}" required>`)}
-          <label class="check full"><input type="checkbox" name="payroll" ${config.payroll?'checked':''}> Calcular INSS e IRRF pelas tabelas de 2026</label>
+          ${field('Tipo de trabalho',`<select name="employment"><option value="clt" ${(config.employment||'clt')==='clt'?'selected':''}>Carteira assinada (CLT)</option><option value="autonomo" ${config.employment==='autonomo'?'selected':''}>Sem carteira assinada</option></select>`,'full')}
+          <label class="check full"><input type="checkbox" name="payroll" ${config.payroll?'checked':''}> Estimar descontos de INSS e IRRF</label>
         </div>
         <div class="panel-head" style="margin:22px 0 9px">
           <div><h3>Benefícios e adicionais</h3><p class="muted small">Marque Benefício para somar o valor ao pacote. Desmarque se for um adicional tributável pago em dinheiro.</p></div>
@@ -263,7 +279,7 @@ function salaryPage() {
     <section class="card panel">${panelHead('Estimativa do mês','Valores atualizados conforme você preenche.')}
       <div id="salary-result"></div>
       <div class="form-actions">${btn('Registrar salário líquido','record-salary','receipt_long')}</div>
-      <p class="help">Estimativa para um vínculo CLT, sem 13º, férias ou deduções específicas além dos dependentes. Consulte as tabelas oficiais de <a href="https://www.gov.br/inss/pt-br/direitos-e-deveres/inscricao-e-contribuicao/tabela-de-contribuicao-mensal" target="_blank" rel="noopener">INSS</a> e <a href="https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/tabelas/2026" target="_blank" rel="noopener">IRRF</a>.</p>
+      <p class="help">Escolha se quer estimar INSS e IRRF. A opção sem carteira assinada desativa esses descontos automaticamente. Consulte as tabelas de <a href="https://www.gov.br/inss/pt-br/direitos-e-deveres/inscricao-e-contribuicao/tabela-de-contribuicao-mensal" target="_blank" rel="noopener">INSS</a> e <a href="https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/tabelas/2026" target="_blank" rel="noopener">IRRF</a> usadas como referência para CLT.</p>
     </section>
   </div>`;
 }
@@ -271,7 +287,7 @@ function readSalary() {
   const form = $('#salary-form');
   const values = new FormData(form);
   return { gross:Number(values.get('gross')),deductions:Number(values.get('deductions')),dependents:Number(values.get('dependents')),
-    payroll:values.has('payroll'),date:values.get('date'),
+    employment:values.get('employment'),payroll:values.has('payroll')&&values.get('employment')==='clt',date:values.get('date'),
     benefits:[...form.querySelectorAll('.benefit')].map((element) => ({
       name:$('[data-benefit-name]',element).value.trim(), amount:Number($('[data-benefit-value]',element).value), benefit:$('[data-benefit-mark]',element).checked,
     })),
@@ -282,8 +298,8 @@ function salaryResult() {
   const result = salary(data);
   $('#salary-result').innerHTML = `<div class="calculation"><span>Salário líquido estimado</span><strong class="stat-value">${brl.format(result.net)}</strong></div>
     ${row('Bruto incluindo adicionais',brl.format(result.taxable))}
-    ${row('INSS',brl.format(result.inss))}
-    ${row('IRRF',brl.format(result.irrf))}
+    ${row(data.payroll?'INSS':'INSS (não estimado)',data.payroll?brl.format(result.inss):'—')}
+    ${row(data.payroll?'IRRF':'IRRF (não estimado)',data.payroll?brl.format(result.irrf):'—')}
     ${row('Outros descontos',brl.format(data.deductions))}
     ${row('Benefícios',brl.format(result.benefitsTotal),'positive')}
     ${row('Líquido + benefícios',brl.format(result.total))}`;
@@ -431,13 +447,13 @@ function render() {
   $('#crumb').textContent = sections[state.page][0];
   $('#nav').innerHTML = '<p class="nav-label">MENU PRINCIPAL</p>' + Object.entries(sections).map(([key,[label,glyph]]) =>
     `<a class="nav-item ${key===state.page?'active':''}" href="#${key}" ${key===state.page?'aria-current="page"':''} aria-label="${label}" title="${label}">${icon(glyph)}<span>${label}</span></a>`).join('');
-  const person = state.demo ? 'Alex' : state.owner;
-  $('#profile').innerHTML = `<span class="avatar">${escape((person || 'B').slice(0,1).toUpperCase())}</span><div><strong>${escape(person || 'Bolso')}</strong><small>${state.demo ? 'Conta de exemplo' : 'Conta pessoal'}</small></div>
-    ${state.owner ? iconBtn('logout','Sair da conta','signout') : ''}`;
+  const person = state.demo ? 'Alex' : localAccount?.name;
+  $('#profile').innerHTML = `<span class="avatar">${escape((person || 'B').slice(0,1).toUpperCase())}</span><div><strong>${escape(person || 'Bolso')}</strong><small>${state.demo ? 'Demonstração' : localAccount ? 'Salvo neste navegador' : 'Perfil local'}</small></div>
+    ${localAccount&&!state.demo ? iconBtn('edit','Editar perfil','edit-profile')+iconBtn('logout','Sair da conta','signout') : ''}`;
   $('#top-actions').innerHTML = (state.demo ? '' : btn('Ver exemplo','demo','science')) +
-    (state.owner || state.demo ? btn('Novo lançamento','add','add','primary') : '');
+    (localAccount || state.demo ? btn('Novo lançamento','add','add','primary') : '');
   main.setAttribute('aria-busy','false');
-  if (!state.owner && !state.demo) {
+  if (!localAccount && !state.demo) {
     const creating = state.authMode === 'cadastro';
     main.innerHTML = head('Suas finanças começam aqui','Cada conta tem seu próprio espaço para registrar e acompanhar os dados.') +
       `<section class="card panel auth-card">
@@ -446,7 +462,7 @@ function render() {
         <div class="grid-fields">
           ${creating ? field('Nome','<input name="nome" autocomplete="name" maxlength="80" required>','full') : ''}
           ${field('E-mail','<input type="email" name="email" autocomplete="email" maxlength="254" required>','full')}
-          ${field('Senha','<input type="password" name="senha" autocomplete="'+(creating?'new-password':'current-password')+'" minlength="8" maxlength="128" required>','full')}
+          ${field('Senha','<div class="password-field"><input id="auth-password" type="password" name="senha" autocomplete="'+(creating?'new-password':'current-password')+'" minlength="8" maxlength="128" required><button type="button" class="password-toggle" data-action="toggle-password" aria-label="Mostrar senha" title="Mostrar senha">'+icon('visibility')+'</button></div>','full')}
         </div>
         <p class="error" role="alert">${escape(state.fault)}</p>
         <div class="form-actions"><button class="btn primary" type="submit">${creating ? 'Criar conta' : 'Entrar'}</button></div>
@@ -471,7 +487,7 @@ function showDialog(markup) {
   if (!dialog.open) dialog.showModal();
 }
 function transactionDialog(item = {}) {
-  if (!state.owner && !state.demo) { toast('Entre na sua conta ou abra a demonstração.'); return; }
+  if (!localAccount && !state.demo) { toast('Crie uma conta local ou abra a demonstração.'); return; }
   const { id='', name='', amount, date=state.month===currentMonth?today:state.month+'-01', category='Alimentação', kind='expense' } = item;
   const extraCategories = [...new Set([...categories, ...all('movimento').map((entry) => entry.category), category])];
   showDialog(`<form id="tx-form" data-id="${id}">
@@ -526,6 +542,21 @@ const handlers = {
     try { localStorage.setItem('bolso-theme',theme); } catch {}
     updateThemeButton();
   },
+  'toggle-password': (node) => {
+    const input = $('#auth-password');
+    const visible = input.type === 'password';
+    input.type = visible ? 'text' : 'password';
+    node.innerHTML = icon(visible ? 'visibility_off' : 'visibility');
+    node.setAttribute('aria-label',visible ? 'Ocultar senha' : 'Mostrar senha');
+    node.title = visible ? 'Ocultar senha' : 'Mostrar senha';
+  },
+  'edit-profile': () => {
+    if (!localAccount) return;
+    showDialog(`<form id="profile-form"><div class="panel-head"><h2 id="dialog-title">Editar perfil</h2>${iconBtn('close','Fechar','close')}</div>
+      <div class="grid-fields">${field('Nome','<input name="nome" maxlength="80" required value="'+escape(localAccount.name)+'">','full')}${field('E-mail','<input type="email" disabled value="'+escape(localAccount.email)+'">','full')}</div>
+      <p class="help">Perfil e dados ficam salvos apenas neste navegador. Para mudar de aparelho, use a exportação do perfil no futuro.</p>
+      <p class="error" role="alert"></p><div class="form-actions">${btn('Cancelar','close')}<button class="btn primary">Salvar perfil</button></div></form>`);
+  },
   add: () => transactionDialog(),
   'add-day': () => transactionDialog({date:state.day}),
   'edit-tx': (node) => transactionDialog(all('movimento').find((item) => item.id===node.dataset.id)),
@@ -546,15 +577,14 @@ const handlers = {
     render();
   },
   signout: async () => {
-    try {
-      await api('/api/auth/sair',{method:'POST'});
-      state.owner = null;
-      accountRecords = [];
+    if (localAccount) {
+      localAccount = null;
+      sessionStorage.removeItem('bolso-current-account');
+      accountRecords = state.records = [];
       state.authMode = 'entrar';
-      history.replaceState(null,'','/');
       toggleDemo(false);
       nav();
-    } catch (error) { toast(error.message); }
+    }
   },
   'add-benefit': () => {
     const list = $('#benefits');
@@ -587,6 +617,13 @@ $('#menu').addEventListener('click',() => {
 });
 document.addEventListener('change',(event) => {
   const { id,value } = event.target;
+  if (id === 'employment') {
+    const payroll = $('[name="payroll"]');
+    const isClt = value === 'clt';
+    payroll.disabled = !isClt;
+    payroll.checked = isClt;
+    salaryResult();
+  }
   if ((id==='month'||id==='compare') && !/^\d{4}-\d{2}$/.test(value)) return;
   if ((id==='month'||id==='compare') && (value<'1900-01'||value>'2199-12')) return;
   if (id === 'month') { setMonth(value); render(); $('#month')?.focus(); }
@@ -599,7 +636,7 @@ document.addEventListener('input',(event) => {
 });
 document.addEventListener('submit',async (event) => {
   const form=event.target;
-  if (!['auth-form','tx-form','salary-form','invest-form','delete-form'].includes(form.id)) return;
+  if (!['auth-form','profile-form','tx-form','salary-form','invest-form','delete-form'].includes(form.id)) return;
   event.preventDefault();
   const error = $('.error',form);
   error.textContent='';
@@ -608,13 +645,34 @@ document.addEventListener('submit',async (event) => {
   try {
     if (form.id === 'auth-form') {
       const values = Object.fromEntries(new FormData(form));
-      await api('/api/auth/'+state.authMode,{method:'POST',body:JSON.stringify(values)});
-      const account = await api('/api/conta');
-      state.owner = account.name;
+      const email = values.email.trim().toLowerCase();
+      const store = readLocal();
+      store.accounts ||= {};
+      const existing = store.accounts[email];
+      if (state.authMode === 'cadastro') {
+        if (!values.nome.trim() || values.senha.length < 8) throw new Error('Informe seu nome e uma senha com pelo menos 8 caracteres.');
+        if (existing) throw new Error('Este e-mail já tem uma conta neste navegador.');
+        localAccount = {email,name:values.nome.trim(),password:values.senha,records:[]};
+        store.accounts[email] = localAccount;
+      } else {
+        if (!existing || existing.password !== values.senha) throw new Error('E-mail ou senha inválidos neste navegador.');
+        localAccount = existing;
+      }
+      writeLocal(store);
+      sessionStorage.setItem('bolso-current-account',email);
+      accountRecords = localAccount.records || [];
+      state.records = accountRecords;
       state.fault = '';
-      accountRecords = state.records = account.records;
       nav();
       return;
+    }
+    if (form.id === 'profile-form') {
+      localAccount.name = new FormData(form).get('nome').trim();
+      const store = readLocal();
+      store.accounts[localAccount.email] = localAccount;
+      writeLocal(store);
+      dialog.close();
+      toast('Perfil salvo neste navegador.');
     }
     if (form.id === 'tx-form') {
       const values = new FormData(form);
@@ -641,7 +699,7 @@ document.addEventListener('submit',async (event) => {
       state.invest=id;
       toast('Cenário salvo.');
     }
-    if (form.id === 'delete-form') {
+  if (form.id === 'delete-form') {
       const { type, id } = form.dataset;
       await remove(type,id);
       if (state.invest===id) state.invest=null;
@@ -662,14 +720,11 @@ window.addEventListener('resize',() => {
 });
 window.addEventListener('hashchange',nav);
 (async () => {
-  try {
-    const account = await api('/api/conta');
-    state.owner = account.name;
-    accountRecords = account.records;
-  } catch (error) {
-    if (error.message !== 'Entre para acessar suas finanças.') state.fault = error.message;
-  }
+  const store = readLocal();
+  const sessionEmail = sessionStorage.getItem('bolso-current-account');
+  localAccount = sessionEmail ? store.accounts?.[sessionEmail] || null : null;
+  if (localAccount) accountRecords = localAccount.records || [];
   state.demo = new URL(location.href).searchParams.get('demo') === '1';
-  state.records = state.demo ? samples : accountRecords;
+  state.records = state.demo ? samples : localAccount ? accountRecords : [];
   nav();
 })();
