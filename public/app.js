@@ -38,6 +38,7 @@ const sections = {
 };
 const categories = ['Alimentação','Casa','Educação','Lazer','Outros','Premiação','Renda extra','Salário','Saúde','Transporte','Vestuário'];
 const products = ['CLIC','CDI','Tesouro Direto','CDB','Porquinho','Ações'];
+const areas = ['Conta principal','Dinheiro','Reserva','Investimentos'];
 const symbols = {Alimentação:'restaurant',Casa:'home',Educação:'school',Lazer:'movie',Premiação:'redeem',Salário:'payments',Saúde:'favorite',Transporte:'directions_bus',Vestuário:'checkroom'};
 const state = {
   page:'inicio', owner:null, records:[], demo:false, month:currentMonth, calMonth:currentMonth, day:today,
@@ -63,6 +64,29 @@ const all = (type) => state.records.filter((item) => item.type === type);
 const monthTransactions = (month) => all('movimento').filter((item) => monthOf(item.date) === month);
 const newest = (list) => [...list].sort((a,b) => b.date.localeCompare(a.date));
 const amountBy = (list, kind) => sum(list.filter((item) => item.kind === kind));
+const areaOf = (item) => item.area || 'Conta principal';
+const ensureAreas = () => {
+  if (!all('area').length) {
+    for (const name of areas) state.records.push({type:'area',id:'area-'+name.toLowerCase().replace(/[^a-z0-9]+/g,'-'),name,balance:0,hidden:false});
+    persistRecords();
+  }
+};
+const persistRecords = () => {
+  if (state.demo) { samples=state.records; return; }
+  if (!localAccount) return;
+  localAccount.records=state.records;
+  accountRecords=state.records;
+  writeLocal({...readLocal(),accounts:{...readLocal().accounts,[localAccount.email]:localAccount}});
+};
+const monthEnd = (month) => shiftMonth(month,1)+'-01';
+const balanceAt = (area, month) => round((all('area').find((item)=>item.name===area)?.balance || 0)
+  + all('movimento').filter((item)=>areaOf(item)===area && item.date<monthEnd(month)).reduce((total,item)=>total+(item.kind==='income'?1:-1)*item.amount,0));
+const totalBalance = () => {
+  const opening=all('area').reduce((total,item)=>total+item.balance,0);
+  return round(opening+all('movimento').reduce((total,item)=>total+(item.kind==='income'?1:-1)*item.amount,0));
+};
+const balanceByArea = (area) => round((all('area').find((item)=>item.name===area)?.balance || 0)
+  + all('movimento').filter((item)=>areaOf(item)===area).reduce((total,item)=>total+(item.kind==='income'?1:-1)*item.amount,0));
 const empty = (text) => `<div class="empty">${text}</div>`;
 const btn = (label, action, glyph, style='secondary') =>
   `<button type="button" class="btn ${style}" data-action="${action}">${glyph ? icon(glyph) : ''}${label}</button>`;
@@ -85,8 +109,8 @@ function sampleData() {
     [20,'Curso online',89,'Educação'],[21,'Restaurante',113.80,'Alimentação'],[24,'Supermercado',184.20,'Alimentação'],
     [26,'Livro',67,'Educação'],[28,'Assinatura de streaming',39.90,'Lazer'],[28,'Padaria',21.50,'Alimentação'],
   ];
-  return [currentMonth, shiftMonth(currentMonth,-1)].flatMap((month,index) => list.map(([day,name,amount,category,kind='expense'],i) =>
-    ({type:'movimento',id:'sample-'+index+'-'+i,date:dayStamp(month,day),name,amount:round(amount * (index ? (kind === 'expense' ? .88 : .93) : 1)), category,kind})));
+  return [...areas.map((name)=>({type:'area',id:'sample-area-'+name,name,balance:name==='Conta principal'?350:0,hidden:false})), ...[currentMonth, shiftMonth(currentMonth,-1)].flatMap((month,index) => list.map(([day,name,amount,category,kind='expense'],i) =>
+    ({type:'movimento',id:'sample-'+index+'-'+i,date:dayStamp(month,day),name,amount:round(amount * (index ? (kind === 'expense' ? .88 : .93) : 1)), category,kind})))];
 }
 let samples = sampleData();
 let accountRecords = [];
@@ -175,7 +199,7 @@ function dayDetails(compactView=false) {
 function transactionTable(list, actions=false) {
   if (!list.length) return empty('Nenhum lançamento neste período.');
   return `<div class="table-wrap"><table><thead><tr><th>Descrição</th><th>Data</th><th>Valor</th>${actions ? '<th>Ações</th>' : ''}</tr></thead><tbody>${list.map((item) => `<tr>
-    <td><div class="tx"><span class="tile-icon ${item.kind === 'income' ? 'green' : ''}">${icon(symbols[item.category] || 'receipt_long')}</span><span><strong>${escape(item.name)}</strong><br><span class="muted small">${escape(item.category)}</span></span></div></td>
+    <td><div class="tx"><span class="tile-icon ${item.kind === 'income' ? 'green' : ''}">${icon(symbols[item.category] || 'receipt_long')}</span><span><strong>${escape(item.name)}</strong><br><span class="muted small">${escape(item.category)} · ${escape(areaOf(item))}</span></span></div></td>
     <td class="nowrap">${item.date.slice(8,10)}/${item.date.slice(5,7)}</td><td class="nowrap ${item.kind==='income' ? 'positive' : 'negative'}">${item.kind==='income' ? '+' : '−'} ${brl.format(item.amount)}</td>
     ${actions ? `<td><div class="controls nowrap" style="justify-content:end;flex-wrap:nowrap">${iconBtn('edit','Editar lançamento','edit-tx',`data-id="${item.id}"`)}${iconBtn('delete','Excluir lançamento','delete-tx',`data-id="${item.id}"`,'danger')}</div></td>` : ''}
   </tr>`).join('')}</tbody></table></div>`;
@@ -186,7 +210,10 @@ function stat(title,value,note,glyph,cls='') {
 function overview() {
   const items = monthTransactions(state.month);
   const inc = amountBy(items,'income'), exp = amountBy(items,'expense');
+  const configured=all('area');
+  const visibleAreas=configured.filter((area)=>!area.hidden);
   const stats = [
+    stat('Saldo total',totalBalance(),'Todas as áreas','account_balance_wallet','blue'),
     stat('Saldo do mês',round(inc-exp),'Receitas menos despesas','account_balance_wallet'),
     stat('Receitas',inc,`${items.filter((x) => x.kind==='income').length} entradas no mês`,'south_west','green'),
     stat('Despesas',exp,`${items.filter((x) => x.kind==='expense').length} saídas no mês`,'north_east','rose'),
@@ -194,7 +221,13 @@ function overview() {
   ];
   const firstName = state.demo ? 'Alex' : state.owner?.split(' ')[0];
   return head(firstName ? 'Olá, '+escape(firstName)+'!' : 'Visão geral','Acompanhe o que entrou, saiu e ficou no seu bolso.',monthControl('month',state.month,'Mês da visão geral'))+
-    `<section class="stats" aria-label="Resumo mensal">${stats.join('')}</section>
+    `<section class="card panel area-visibility">${panelHead('Saldos por área','Escolha quais áreas aparecem na visão geral.')}
+      <div class="area-balance-grid">${visibleAreas.map((area)=>stat(escape(area.name),balanceByArea(area.name),'Saldo disponível','account_balance_wallet','blue')).join('')}
+      ${!visibleAreas.length?empty('Nenhuma área selecionada para exibição.'):''}</div>
+      <div class="area-settings">${configured.map((area)=>`<label class="check"><input type="checkbox" data-area-visible="${escape(area.name)}" ${!area.hidden?'checked':''}> ${escape(area.name)}</label>`).join('')}
+      ${btn('Gerenciar áreas','manage-areas','tune')}</div>
+    </section>
+    <section class="stats" aria-label="Resumo mensal">${stats.join('')}</section>
       <div class="split">
         <section class="card panel">${panelHead('Fluxo do mês','Evolução acumulada de receitas e despesas')}
           <div class="legend"><span><i class="dot green"></i> Receitas</span><span><i class="dot rose"></i> Despesas</span></div>
@@ -344,7 +377,7 @@ function investmentPage() {
           ${field('Rentabilidade anual (%)',moneyInput('rate',chosen.rate,-99.99,100))}
           ${field('Simulação para',`<select name="taxMode"><option value="bruta" ${chosen.taxMode!=='liquida'?'selected':''}>Projeção bruta</option><option value="liquida" ${chosen.taxMode==='liquida'?'selected':''}>Projeção líquida estimada</option></select>`)}
         </div>
-        <p class="help">Use a taxa anual efetiva. CDB e CDI aceitam a rentabilidade anual projetada. Ações também aceitam taxa negativa. A estimativa líquida é simplificada e não reproduz regras específicas de cada produto.</p>
+        <p class="help" id="invest-help">Use uma taxa anual efetiva. Projeções são estimativas e não garantem rentabilidade.</p>
         <div class="form-actions">${state.invest ? btn('Novo cenário','new-invest','add') : ''}<button class="btn primary">${icon('save')} Salvar cenário</button></div>
         <p class="error" id="invest-error" role="alert"></p></form>
       </section>
@@ -373,6 +406,7 @@ function readInvestment() {
 function investmentResult() {
   const form = $('#invest-form');
   if (![...form.elements].every((element) => element.validity.valid)) return;
+  if (form.elements.product.value==='Ações' && form.elements.taxMode.value==='liquida') form.elements.taxMode.value='bruta';
   const data = readInvestment();
   const { final, invested, profit, values } = projection(data);
   const taxEstimate = data.taxMode === 'liquida' && ['CDB','CDI','Tesouro Direto','CLIC'].includes(data.product);
@@ -381,16 +415,25 @@ function investmentResult() {
   const finalAfterTax = round(invested + profit * (1-incomeTax));
   const displayedFinal = taxEstimate ? finalAfterTax : final;
   const displayedProfit = round(displayedFinal-invested);
+  const isStock=data.product==='Ações';
+  const scenarios=isStock?[
+    {label:'Queda',rate:Math.max(-99.99,data.rate-10),color:'#c45b5b'},
+    {label:'Base',rate:data.rate,color:'#255a78'},
+    {label:'Alta',rate:Math.min(100,data.rate+10),color:'#33856a'},
+  ].map((scenario)=>({...scenario,...projection({...data,rate:scenario.rate})})):[];
   $('#investment-result').innerHTML = `<div class="calculation"><span>Saldo projetado em ${data.months} ${data.months===1?'mês':'meses'}</span><strong class="stat-value">${brl.format(displayedFinal)}</strong></div>
     ${row('Total aportado',brl.format(invested))}${row('Rendimento projetado',brl.format(displayedProfit),displayedProfit<0?'negative':'positive')}
-    ${taxEstimate ? row('Saldo após IR estimado',brl.format(displayedFinal)) : ''}`;
+    ${taxEstimate ? row('Saldo após IR estimado',brl.format(displayedFinal)) : ''}
+    ${isStock?`<div class="stock-scenarios">${scenarios.map((scenario)=>`<div class="stock-scenario" style="border-top:3px solid ${scenario.color}"><span>${scenario.label} · ${scenario.rate.toLocaleString('pt-BR')}% a.a.</span><strong>${brl.format(scenario.final)}</strong></div>`).join('')}</div>`:''}`;
   $('#investment-result .stat-value').textContent = brl.format(displayedFinal);
-  $('#investment-note').textContent = data.taxMode === 'liquida'
+  $('#invest-help').textContent=isStock?'Ações variam e podem gerar perdas. A faixa abaixo mostra cenários ilustrativos de ±10 pontos percentuais ao ano; não é recomendação nem garantia.':
+    'Use uma taxa anual efetiva. Projeções são estimativas; impostos, taxas e inflação podem alterar o resultado.';
+  $('#investment-note').textContent = isStock?'Simulação bruta com aportes ao fim de cada mês. Ações podem oscilar bastante e o resultado real pode ficar fora desta faixa.':data.taxMode === 'liquida'
     ? (taxEstimate ? 'Estimativa simplificada com IR regressivo sobre o rendimento. Não inclui IOF, taxas ou inflação. CDB, CDI e Tesouro têm tratamento tributário diferente.' : 'Simulação líquida aproximada. Ações, Porquinho e outros produtos podem ter tributos e taxas diferentes, não estimados aqui.')
     : 'Projeção bruta. Impostos, taxas e inflação não estão incluídos.';
   const canvas = $('#investment-chart');
   canvas.setAttribute('aria-label','Saldo inicial de '+brl.format(data.initial)+' e saldo final de '+brl.format(final));
-  drawChart(canvas,[{values,color:'#255a78'}],progressLabels(data.months,'mês'));
+  drawChart(canvas,isStock?scenarios.map((scenario)=>({values:scenario.values,color:scenario.color} )):[{values,color:'#255a78'}],progressLabels(data.months,'mês'));
 }
 
 function reportPage() {
@@ -399,6 +442,15 @@ function reportPage() {
   const priorInc = amountBy(prior,'income'), priorExp = amountBy(prior,'expense');
   const metrics = [['Receitas',baseInc,priorInc], ['Despesas',baseExp,priorExp], ['Saldo',round(baseInc-baseExp),round(priorInc-priorExp)]];
   const costs = (items, category) => sum(items.filter((x) => x.kind === 'expense' && x.category === category));
+  const areasList=[...new Set([...all('area').map((item)=>item.name),...all('movimento').map(areaOf)])];
+  const monthlyByArea=areasList.map((name)=>{
+    const opening=balanceAt(name,shiftMonth(state.month,-1));
+    const closing=balanceAt(name,state.month);
+    return [name,opening,closing,round(closing-opening)];
+  });
+  const openingTotal=round(monthlyByArea.reduce((total,row)=>total+row[1],0));
+  const closingTotal=round(monthlyByArea.reduce((total,row)=>total+row[2],0));
+  const monthlyChange=round(closingTotal-openingTotal);
   const list = [...new Set([...base,...prior].filter((x) => x.kind==='expense').map((x) => x.category))]
     .sort((a,b) => costs(base,b)+costs(prior,b)-costs(base,a)-costs(prior,a));
   const variation = (main,other) => {
@@ -413,6 +465,12 @@ function reportPage() {
       ${panelHead('Comparar períodos','Selecione os meses para atualizar os indicadores.')}
       <div class="controls" style="margin-bottom:14px">${field('Mês principal',monthControl('month',state.month,'Mês principal'))}${field('Mês de comparação',monthControl('compare',state.compare,'Mês de comparação'))}</div>
       ${reportTable(metrics)}
+    </section>
+    <section class="card panel">${panelHead('Balanço do mês','Saldo ao final do período e variação em cada área.')}
+      <div class="table-wrap"><table><thead><tr><th>Área</th><th>Saldo anterior</th><th>Saldo final</th><th>Variação no mês</th></tr></thead><tbody>
+      ${monthlyByArea.map(([name,opening,closing,change])=>`<tr><td><strong>${escape(name)}</strong></td><td>${brl.format(opening)}</td><td>${brl.format(closing)}</td><td class="${change<0?'negative':'positive'}">${brl.format(change)}</td></tr>`).join('')}
+      <tr><td><strong>Total</strong></td><td>${brl.format(openingTotal)}</td><td>${brl.format(closingTotal)}</td><td>${brl.format(monthlyChange)}</td></tr>
+      </tbody></table></div>
     </section>
     <div class="split">
       <section class="card panel">${panelHead('Despesas por categoria','Comparativo entre os períodos selecionados.')}${list.length ? reportTable(list.map((name) => [name,costs(base,name),costs(prior,name)])) : empty('Nenhuma despesa nos meses selecionados.')}</section>
@@ -523,7 +581,7 @@ function showDialog(markup) {
 }
 function transactionDialog(item = {}) {
   if (!localAccount && !state.demo) { toast('Crie uma conta local ou abra a demonstração.'); return; }
-  const { id='', name='', amount, date=state.month===currentMonth?today:state.month+'-01', category='Alimentação', kind='expense' } = item;
+  const { id='', name='', amount, date=state.month===currentMonth?today:state.month+'-01', category='Alimentação', kind='expense', area:chosenArea='Conta principal' } = item;
   const salaryConfig = all('salario')[0];
   const salaryResultSaved = salaryConfig ? salary(salaryConfig) : null;
   const extraCategories = [...new Set([...categories, ...all('movimento').map((entry) => entry.category), category])];
@@ -531,11 +589,11 @@ function transactionDialog(item = {}) {
     <div class="panel-head"><h2 id="dialog-title">${id ? 'Editar lançamento' : 'Novo lançamento'}</h2>${iconBtn('close','Fechar','close')}</div>
     <div class="grid-fields">
       ${field('Descrição',`<input name="name" maxlength="100" required autofocus value="${escape(name)}" placeholder="Ex. Supermercado">`,'full')}
-      ${field('Tipo',`<select name="kind"><option value="expense" ${kind==='expense'?'selected':''}>Despesa</option><option value="income" ${kind==='income'?'selected':''}>Receita</option></select>`)}
-      ${field('Tipo',`<select name="kind"><option value="expense" ${kind==='expense'?'selected':''}>Despesa</option><option value="income" ${kind==='income'?'selected':''}>Receita</option>${salaryConfig?'<option value="salary">Salário salvo</option>':''}</select>`)}
+      ${field('Tipo',`<select name="kind"><option value="expense" ${kind==='expense'?'selected':''}>Despesa</option><option value="income" ${kind==='income'?'selected':''}>Receita</option>${salaryConfig?'<option value="salary">Usar salário salvo</option>':''}</select>`)}
       ${field('Valor (R$)',moneyInput('amount',amount,.01))}
       ${field('Data',`<input type="date" name="date" min="1900-01-01" max="2199-12-31" value="${date}" required>`)}
       ${field('Categoria',`<input name="category" list="category-list" maxlength="50" required value="${escape(category)}"><datalist id="category-list">${options(extraCategories,'')}</datalist>`)}
+      ${field('Conta / área',`<select name="area">${options(all('area').map((entry)=>entry.name),chosenArea)}</select>`)}
     </div><div id="saved-salary-detail" class="help">${salaryConfig?'': ''}</div><p class="error" role="alert"></p>
     <div class="form-actions">${btn('Cancelar','close')}<button class="btn primary">${icon('save')} Salvar lançamento</button></div>
     </form>`);
@@ -548,6 +606,21 @@ function deletionDialog(type, id) {
     <p class="muted">Você quer excluir <strong>${escape(item.name)}</strong>?</p>
     <p class="error" role="alert"></p><div class="form-actions">${btn('Cancelar','close')}<button class="btn primary">Confirmar exclusão</button></div>
   </form>`);
+}
+
+function areasDialog() {
+  showDialog(`<form id="areas-form"><div class="panel-head"><h2 id="dialog-title">Gerenciar áreas</h2>${iconBtn('close','Fechar','close')}</div>
+    <p class="help">Defina o saldo inicial de cada conta ou envelope. Cada lançamento altera somente a área escolhida.</p>
+    <div class="area-edit-list">${all('area').map((area,index)=>`<div class="area-edit-row">
+      ${field('Nome',`<input name="name-${index}" maxlength="50" required value="${escape(area.name)}">`)}
+      ${field('Saldo inicial (R$)',moneyInput('balance-'+index,area.balance,-100000000,100000000))}
+      <label class="check"><input type="checkbox" name="hidden-${index}" ${area.hidden?'':'checked'}> Mostrar na visão geral</label>
+      <input type="hidden" name="id-${index}" value="${escape(area.id)}">
+    </div>`).join('')}</div>
+    <h3 class="area-add-title">Adicionar área</h3><div class="grid-fields">
+      ${field('Nome da área','<input name="newName" maxlength="50" placeholder="Ex. Carteira digital">')}
+      ${field('Saldo inicial (R$)',moneyInput('newBalance',0,-100000000,100000000))}
+    </div><p class="error" role="alert"></p><div class="form-actions">${btn('Cancelar','close')}<button class="btn primary">Salvar áreas</button></div></form>`);
 }
 
 
@@ -597,6 +670,7 @@ const handlers = {
   },
   add: () => transactionDialog(),
   'add-day': () => transactionDialog({date:state.day}),
+  'manage-areas': () => areasDialog(),
   'edit-tx': (node) => transactionDialog(all('movimento').find((item) => item.id===node.dataset.id)),
   'delete-tx': (node) => deletionDialog('movimento',node.dataset.id),
   'new-invest': () => { state.invest = null; render(); },
@@ -640,7 +714,7 @@ const handlers = {
     void save('salario','config',data).then(() => {
       if (data.autoSalary) return saveNextSalary(data,result.net);
       const id = 'salario-' + monthOf(data.date);
-      return save('movimento',id,{name:'Salário mensal',amount:result.net,date:data.date,category:'Salário',kind:'income'});
+      return save('movimento',id,{name:'Salário mensal',amount:result.net,date:data.date,category:'Salário',kind:'income',area:'Conta principal'});
     }).then(() => { render(); toast('Salário, benefícios e recebimento salvos.'); })
       .catch((error) => toast(error.message));
   },
@@ -657,6 +731,12 @@ $('#menu').addEventListener('click',() => {
 });
 document.addEventListener('change',(event) => {
   const { id,value } = event.target;
+  if (event.target.closest('#invest-form')) investmentResult();
+  if (event.target.hasAttribute('data-area-visible')) {
+    const area=all('area').find((entry)=>entry.name===event.target.dataset.areaVisible);
+    if (area) { area.hidden=!event.target.checked; persistRecords(); render(); }
+    return;
+  }
   if (event.target.name === 'kind' && value === 'salary') {
     const config=all('salario')[0];
     if (config) {
@@ -692,7 +772,7 @@ document.addEventListener('input',(event) => {
 });
 document.addEventListener('submit',async (event) => {
   const form=event.target;
-  if (!['auth-form','profile-form','tx-form','salary-form','invest-form','delete-form'].includes(form.id)) return;
+  if (!['auth-form','profile-form','tx-form','salary-form','invest-form','delete-form','areas-form'].includes(form.id)) return;
   event.preventDefault();
   const error = $('.error',form);
   error.textContent='';
@@ -718,6 +798,7 @@ document.addEventListener('submit',async (event) => {
       sessionStorage.setItem('bolso-current-account',email);
       accountRecords = localAccount.records || [];
       state.records = accountRecords;
+      ensureAreas();
       state.fault = '';
       nav();
       return;
@@ -730,12 +811,32 @@ document.addEventListener('submit',async (event) => {
       dialog.close();
       toast('Perfil salvo neste navegador.');
     }
+    if (form.id === 'areas-form') {
+      const values=new FormData(form);
+      const existing=all('area');
+      const updated=existing.map((area,index)=>({area,index,oldName:area.name,name:String(values.get('name-'+index)||'').trim()}));
+      if (updated.some((row)=>!row.name)) throw new Error('Informe um nome para cada área.');
+      if (updated.some((row,index)=>updated.some((other,otherIndex)=>index!==otherIndex&&other.name.toLowerCase()===row.name.toLowerCase()))) throw new Error('Já existe uma área com esse nome.');
+      updated.forEach(({area,index,oldName,name})=>{
+        area.name=name;
+        if (oldName!==name) all('movimento').filter((entry)=>areaOf(entry)===oldName).forEach((entry)=>entry.area=name);
+        area.balance=Number(values.get('balance-'+index));
+        area.hidden=!form.elements['hidden-'+index].checked;
+      });
+      const newName=String(values.get('newName')||'').trim();
+      if (newName) {
+        if (all('area').some((area)=>area.name.toLowerCase()===newName.toLowerCase())) throw new Error('Já existe uma área com esse nome.');
+        state.records.push({type:'area',id:uid(),name:newName,balance:Number(values.get('newBalance')||0),hidden:false});
+      }
+      persistRecords(); dialog.close(); toast('Áreas salvas.');
+    }
     if (form.id === 'tx-form') {
       const values = new FormData(form);
       const transaction = Object.fromEntries(values.entries());
       transaction.amount = Number(transaction.amount);
       transaction.name = transaction.name.trim();
       transaction.category = transaction.category.trim();
+      transaction.area = transaction.area || 'Conta principal';
       if (transaction.kind === 'salary') transaction.kind = 'income';
       if (!transaction.name || !transaction.category) throw new Error('Informe a descrição e a categoria.');
       await save('movimento',form.dataset.id || uid(),transaction);
@@ -771,7 +872,7 @@ async function saveNextSalary(config, amount) {
   const date=nextBusinessDay(today,5);
   const id='salario-'+monthOf(date);
   const existing=all('movimento').find((item)=>item.id===id);
-  if (!existing) await save('movimento',id,{name:'Salário mensal',amount,date,category:'Salário',kind:'income'});
+  if (!existing) await save('movimento',id,{name:'Salário mensal',amount,date,category:'Salário',kind:'income',area:'Conta principal'});
 }
 let resize;
 window.addEventListener('resize',() => {
@@ -789,5 +890,6 @@ window.addEventListener('hashchange',nav);
   if (localAccount) accountRecords = localAccount.records || [];
   state.demo = new URL(location.href).searchParams.get('demo') === '1';
   state.records = state.demo ? samples : localAccount ? accountRecords : [];
+  if (localAccount || state.demo) ensureAreas();
   nav();
 })();

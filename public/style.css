@@ -138,6 +138,17 @@ label.field { display:grid; gap:5px; align-content:start; font-size:.89rem; font
 :root[data-theme=dark] .stats .stat:first-child { border-top-color:#79aeca }
 :root[data-theme=dark] .bar-track { background:#303940 }
 :root[data-theme=dark] .toast { background:#303940 }
+.area-balance-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:12px }
+.area-balance-grid .stat { min-height:112px; padding:14px }
+.area-settings { display:flex; align-items:center; gap:14px; flex-wrap:wrap; border-top:1px solid var(--line); margin-top:15px; padding-top:13px }
+.area-edit-list { display:grid; gap:12px; max-height:44vh; overflow:auto; margin:14px 0 }
+.area-edit-row { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); align-items:end; gap:10px; border:1px solid var(--line); border-radius:9px; padding:12px }
+.area-edit-row .check { grid-column:1/-1 }
+.area-add-title { margin:17px 0 10px }
+.stock-scenarios { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:9px; margin-top:14px }
+.stock-scenario { display:grid; gap:7px; padding:11px; border:1px solid var(--line); border-radius:9px; font-size:.78rem }
+.stock-scenario strong { font-size:1rem; overflow-wrap:anywhere }
+@media(max-width:660px) { .area-edit-row { grid-template-columns:1fr }.area-edit-row .check { grid-column:auto }.stock-scenarios { grid-template-columns:1fr } }
 @media(max-width:880px){:root[data-theme=dark] .sidebar{background:#1d242b}}
 .topbar > .top-actions { margin-left:auto; flex-wrap:nowrap }
 .theme-toggle { flex:none; width:39px; height:39px; min-height:39px; border-radius:50% }
