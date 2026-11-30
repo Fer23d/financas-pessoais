@@ -68,7 +68,7 @@ const monthTransactions = (month) => allTransactions().filter((item) => monthOf(
 const newest = (list) => [...list].sort((a,b) => b.date.localeCompare(a.date));
 const amountBy = (list, kind) => sum(list.filter((item) => item.kind === kind));
 const areaOf = (item) => item.area || 'Conta principal';
-const expenseMoney = (amount) => `<span class="negative">− ${brl.format(Math.abs(amount))}</span>`;
+const expenseMoney = (amount) => Number(amount)===0?brl.format(0):`<span class="negative">− ${brl.format(Math.abs(amount))}</span>`;
 function installmentDate(date, offset) {
   const month=shiftMonth(monthOf(date),offset);
   const lastDay=new Date(parseDate(shiftMonth(month,1)+'-01').getTime()-86400000).getUTCDate();
