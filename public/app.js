@@ -14,6 +14,8 @@ const brDate = new Intl.DateTimeFormat('sv-SE', {timeZone:'America/Sao_Paulo'});
 const today = brDate.format(new Date());
 const parseDate = (date) => new Date(date + 'T12:00:00Z');
 const monthOf = (date) => date.slice(0, 7);
+const CDI_ANNUAL_RATE = 13.65;
+const CDI_REFERENCE_DATE = '27/11/2026';
 const currentMonth = monthOf(today);
 const shiftMonth = (month, by) => {
   const date = parseDate(month + '-01');
@@ -80,7 +82,19 @@ function cardInstallments(item) {
     amount:index===count-1?round(item.amount-part*(count-1)):part,isInstallment:true,installmentIndex:index+1,installmentCount:count,
   }));
 }
-const allTransactions = () => all('movimento').flatMap(cardInstallments);
+function plannedInvestmentTransactions() {
+  return all('investimento').flatMap((item)=>{
+    if(item.contributionMode!=='monthly'||!(Number(item.monthly)>0)||!item.startDate) return [];
+    const count=Math.min(600,Math.max(1,Math.floor(Number(item.months)||1)));
+    return Array.from({length:Math.max(0,count-1)},(_,index)=>{
+      const date=installmentDate(item.startDate,index+1);
+      const id=`aporte-invest-${item.id}-${monthOf(date)}`;
+      if(all('movimento').some((entry)=>entry.id===id)) return null;
+      return {type:'movimento',id,date,name:`Aporte · ${item.name}`,amount:Number(item.monthly),category:'Investimentos',kind:'expense',area:'Conta principal',source:'investment-contribution',investmentId:item.id,virtual:true};
+    }).filter(Boolean);
+  });
+}
+const allTransactions = () => [...all('movimento'),...plannedInvestmentTransactions()].flatMap(cardInstallments);
 const transactionsThrough = (date) => allTransactions().filter((item)=>item.date<=date);
 const benefitKey = (name) => name.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
 const benefitAreas = () => all('area').filter((item)=>item.benefit===true);
@@ -203,12 +217,39 @@ async function save(type, id, data) {
   state.records = [...state.records.filter((item) => item.type !== type || item.id !== id), record];
 }
 async function remove(type,id) {
-  state.records = state.records.filter((item) => item.type !== type || item.id !== id);
+  state.records = state.records.filter((item) => (item.type !== type || item.id !== id) && !(type==='investimento'&&item.type==='movimento'&&item.investmentId===id));
   if (state.demo) samples = state.records;
   else if (localAccount) {
     localAccount.records = state.records;
     accountRecords = state.records;
     writeLocal({...readLocal(),accounts:{...readLocal().accounts,[localAccount.email]:localAccount}});
+  }
+}
+async function syncInvestmentContributions(id,item) {
+  const previous=all('movimento').filter((record)=>record.investmentId===id);
+  state.records=state.records.filter((record)=>!(record.type==='movimento'&&record.investmentId===id&&(item.contributionMode==='single'||record.date>=today)));
+  persistRecords();
+  const amount=item.contributionMode==='single'?Number(item.initial):Number(item.monthly);
+  if(!(amount>0)) return;
+  const period=item.contributionMode==='single'?1:Math.min(600,Math.max(1,Math.floor(Number(item.months)||1)));
+  for(let index=0;index<period;index++) {
+    const date=installmentDate(item.startDate,index);
+    if(index>0&&date>today) continue;
+    const transactionId=`aporte-invest-${id}-${monthOf(date)}`;
+    if(item.contributionMode==='monthly'&&date<today&&previous.some((record)=>record.id===transactionId)) continue;
+    await save('movimento',transactionId,{name:`Aporte · ${item.name}`,amount,date,category:'Investimentos',kind:'expense',area:'Conta principal',source:'investment-contribution',investmentId:id});
+  }
+}
+async function processDueInvestmentContributions() {
+  for(const item of all('investimento').filter((entry)=>entry.contributionMode==='monthly'&&Number(entry.monthly)>0&&entry.startDate)) {
+    const period=Math.min(600,Math.max(1,Math.floor(Number(item.months)||1)));
+    for(let index=1;index<period;index++) {
+      const date=installmentDate(item.startDate,index);
+      if(date>today) break;
+      const id=`aporte-invest-${item.id}-${monthOf(date)}`;
+      if(all('movimento').some((entry)=>entry.id===id)) continue;
+      await save('movimento',id,{name:`Aporte · ${item.name}`,amount:Number(item.monthly),date,category:'Investimentos',kind:'expense',area:'Conta principal',source:'investment-contribution',investmentId:item.id});
+    }
   }
 }
 function toggleDemo(on) {
@@ -414,7 +455,7 @@ function salaryResult() {
     ${row('Líquido + benefícios',brl.format(result.total))}`;
 }
 
-const investmentDefaults = { name:'',product:'Tesouro Direto',initial:1000,monthly:200,months:12,rate:8 };
+const investmentDefaults = { name:'',product:'Tesouro Direto',initial:0,monthly:200,contributionMode:'monthly',months:12,rate:8,cdiPercent:100,startDate:today };
 function nextBusinessDay(from, target) {
   const cursor = new Date(from+'T12:00:00Z');
   const current=fifthBusinessDay(cursor.getUTCFullYear(),cursor.getUTCMonth());
@@ -434,6 +475,8 @@ function fifthBusinessDay(year, monthIndex) {
 }
 function investmentPage() {
   const chosen = all('investimento').find((item) => item.id === state.invest) || investmentDefaults;
+  const mode=chosen.contributionMode||(chosen.monthly>0?'monthly':'single');
+  const contribution=mode==='single'?(chosen.initial||0):(chosen.monthly||0);
   const saved = all('investimento');
   return head('Investimentos','Simule aportes e compare cenários de rendimento.')+
     `<div class="split">
@@ -441,13 +484,15 @@ function investmentPage() {
         <form id="invest-form"><div class="grid-fields">
           ${field('Tipo de investimento',`<select name="product">${options(products,chosen.product)}</select>`)}
           ${field('Nome do cenário',`<input name="name" maxlength="100" placeholder="Ex. Reserva de emergência" value="${escape(chosen.name)}">`)}
-          ${field('Valor inicial (R$)',moneyInput('initial',chosen.initial))}
-          ${field('Aporte mensal (R$)',moneyInput('monthly',chosen.monthly))}
+          ${field('Tipo de aporte',`<select name="contributionMode"><option value="single" ${mode==='single'?'selected':''}>Aporte único</option><option value="monthly" ${mode==='monthly'?'selected':''}>Aporte mensal</option></select>`)}
+          ${field('Valor do aporte (R$)',moneyInput('contribution',contribution))}
+          ${field('Data do primeiro aporte',`<input type="date" name="startDate" min="${today}" max="2199-12-31" value="${chosen.startDate||today}" required>`)}
           ${field('Prazo em meses',`<input type="number" name="months" min="1" max="600" step="1" value="${chosen.months}" required>`)}
-          ${field('Rentabilidade anual (%)',moneyInput('rate',chosen.rate,-99.99,100))}
+          ${field(chosen.product==='CDI'?'Percentual do CDI (%)':'Rentabilidade anual (%)',`<input id="investment-rate" type="number" name="rate" min="0" max="10000" step="0.01" value="${chosen.product==='CDI'?(chosen.cdiPercent??100):chosen.rate}" required>`)}
           ${field('Simulação para',`<select name="taxMode"><option value="bruta" ${chosen.taxMode!=='liquida'?'selected':''}>Projeção bruta</option><option value="liquida" ${chosen.taxMode==='liquida'?'selected':''}>Projeção líquida estimada</option></select>`)}
         </div>
-        <p class="help" id="invest-help">Use uma taxa anual efetiva. Projeções são estimativas e não garantem rentabilidade.</p>
+        <p class="help" id="invest-help">${chosen.product==='CDI'?`Ex.: 110% do CDI. Referência: ${CDI_ANNUAL_RATE.toLocaleString('pt-BR')}% a.a. em ${CDI_REFERENCE_DATE} (<a href="https://arquivos.b3.com.br/bdi/download/bdi/2026-11-27/BDI_02_20261127.pdf" target="_blank" rel="noopener">boletim B3</a>).`:'Use uma taxa anual efetiva. Projeções são estimativas e não garantem rentabilidade.'}</p>
+        <p class="help">Aportes mensais são debitados da conta principal na data escolhida e aparecem na projeção dos relatórios.</p>
         <div class="form-actions">${state.invest ? btn('Novo cenário','new-invest','add') : ''}<button class="btn primary">${icon('save')} Salvar cenário</button></div>
         <p class="error" id="invest-error" role="alert"></p></form>
       </section>
@@ -461,7 +506,7 @@ function investmentPage() {
     ${saved.length ? `<div class="table-wrap"><table><thead><tr><th>Cenário</th><th>Prazo</th><th>Aportado</th><th>Rendimento</th><th>Saldo final</th><th>Ações</th></tr></thead><tbody>
       ${saved.map((entry) => {
         const {final,invested,profit} = projection(entry);
-        return `<tr><td><strong>${escape(entry.name)}</strong><br><span class="muted small">${entry.product} · ${entry.rate.toLocaleString('pt-BR')}% a.a.</span></td>
+        return `<tr><td><strong>${escape(entry.name)}</strong><br><span class="muted small">${entry.product==='CDI'?`${Number(entry.cdiPercent??100).toLocaleString('pt-BR')}% do CDI · `:''}${entry.rate.toLocaleString('pt-BR')}% a.a.</span></td>
           <td class="nowrap">${entry.months} meses</td><td class="nowrap">${brl.format(invested)}</td><td class="nowrap ${profit<0?'negative':'positive'}">${brl.format(profit)}</td><td class="nowrap">${brl.format(final)}</td>
           <td><div class="controls nowrap" style="justify-content:end;flex-wrap:nowrap">${iconBtn('edit','Editar cenário','edit-invest',`data-id="${entry.id}"`)}${iconBtn('delete','Excluir cenário','delete-invest',`data-id="${entry.id}"`,'danger')}</div></td></tr>`;
       }).join('')}</tbody></table></div>` : empty('Salve um cenário para acompanhar a projeção e comparar outros quando quiser.')}
@@ -470,8 +515,11 @@ function investmentPage() {
 function readInvestment() {
   const form = new FormData($('#invest-form'));
   const product = form.get('product');
-  return { name:form.get('name').trim() || product,product,initial:Number(form.get('initial')),monthly:Number(form.get('monthly')),
-    months:Number(form.get('months')),rate:Number(form.get('rate')),taxMode:form.get('taxMode') };
+  const contributionMode=form.get('contributionMode');
+  const contribution=Number(form.get('contribution'));
+  const cdiPercent=Number(form.get('rate'));
+  return { name:form.get('name').trim() || product,product,contributionMode,initial:contributionMode==='single'?contribution:0,monthly:contributionMode==='monthly'?contribution:0,
+    startDate:form.get('startDate'),months:Number(form.get('months')),rate:product==='CDI'?CDI_ANNUAL_RATE*cdiPercent/100:cdiPercent,cdiPercent:product==='CDI'?cdiPercent:undefined,taxMode:form.get('taxMode') };
 }
 function investmentResult() {
   const form = $('#invest-form');
@@ -496,7 +544,7 @@ function investmentResult() {
     ${taxEstimate ? row('Saldo após IR estimado',brl.format(displayedFinal)) : ''}
     ${isStock?`<div class="stock-scenarios">${scenarios.map((scenario)=>`<div class="stock-scenario" style="border-top:3px solid ${scenario.color}"><span>${scenario.label} · ${scenario.rate.toLocaleString('pt-BR')}% a.a.</span><strong>${brl.format(scenario.final)}</strong></div>`).join('')}</div>`:''}`;
   $('#investment-result .stat-value').textContent = brl.format(displayedFinal);
-  $('#invest-help').textContent=isStock?'Ações variam e podem gerar perdas. A faixa abaixo mostra cenários ilustrativos de ±10 pontos percentuais ao ano; não é recomendação nem garantia.':
+  $('#invest-help').innerHTML=isStock?'Ações variam e podem gerar perdas. A faixa abaixo mostra cenários ilustrativos de ±10 pontos percentuais ao ano; não é recomendação nem garantia.':data.product==='CDI'?`Informe o percentual do CDI (ex.: 110%). Referência: ${CDI_ANNUAL_RATE.toLocaleString('pt-BR')}% a.a. em ${CDI_REFERENCE_DATE}; a taxa varia. <a href="https://arquivos.b3.com.br/bdi/download/bdi/2026-11-27/BDI_02_20261127.pdf" target="_blank" rel="noopener">Boletim B3</a>.`:
     'Use uma taxa anual efetiva. Projeções são estimativas; impostos, taxas e inflação podem alterar o resultado.';
   $('#investment-note').textContent = isStock?'Simulação bruta com aportes ao fim de cada mês. Ações podem oscilar bastante e o resultado real pode ficar fora desta faixa.':data.taxMode === 'liquida'
     ? (taxEstimate ? 'Estimativa simplificada com IR regressivo sobre o rendimento. Não inclui IOF, taxas ou inflação. CDB, CDI e Tesouro têm tratamento tributário diferente.' : 'Simulação líquida aproximada. Ações, Porquinho e outros produtos podem ter tributos e taxas diferentes, não estimados aqui.')
@@ -544,7 +592,8 @@ function reportPage() {
     const income=amountBy(items,'income');
     const expenses=amountBy(items,'expense');
     const installments=sum(items.filter((item)=>item.kind==='expense'&&item.isInstallment));
-    return {month,installments,otherExpenses:round(expenses-installments),income,monthlyBalance:round(income-expenses),closing:balanceAtMonth(month)};
+    const investmentContributions=sum(items.filter((item)=>item.kind==='expense'&&(item.source==='investment-contribution'||item.investmentId)));
+    return {month,installments,investmentContributions,otherExpenses:round(expenses-installments-investmentContributions),income,monthlyBalance:round(income-expenses),closing:balanceAtMonth(month)};
   });
   const list = [...new Set([...base,...prior].filter((x) => x.kind==='expense').map((x) => x.category))]
     .sort((a,b) => costs(base,b)+costs(prior,b)-costs(base,a)-costs(prior,a));
@@ -567,10 +616,10 @@ function reportPage() {
       <tr><td><strong>Total</strong></td><td>${brl.format(openingTotal)}</td><td>${brl.format(closingTotal)}</td><td>${brl.format(monthlyChange)}</td></tr>
       </tbody></table></div>
     </section>
-    <section class="card panel">${panelHead('Projeção dos próximos meses','Compras parceladas entram na fatura do mês indicado e reduzem o saldo previsto.')}
+    <section class="card panel">${panelHead('Projeção dos próximos meses','Compras parceladas e aportes mensais reduzem o saldo previsto nos meses correspondentes.')}
       <div class="controls projection-controls">${field('Meses para projetar',`<select id="projection-months">${[3,6,12,24,60].map((months)=>`<option value="${months}" ${state.projectionMonths===months?'selected':''}>${months} meses</option>`).join('')}</select>`)}</div>
-      <div class="table-wrap"><table><thead><tr><th>Mês</th><th>Parcelas no cartão</th><th>Outras despesas</th><th>Receitas registradas</th><th>Saldo do mês</th><th>Saldo acumulado</th></tr></thead><tbody>
-      ${forecasts.map((item)=>`<tr><td class="nowrap" style="text-transform:capitalize">${fmtMonth(item.month)}</td><td class="nowrap">${brl.format(item.installments)}</td><td class="nowrap">${brl.format(item.otherExpenses)}</td><td class="nowrap">${brl.format(item.income)}</td><td class="nowrap ${item.monthlyBalance<0?'negative':'positive'}">${brl.format(item.monthlyBalance)}</td><td class="nowrap ${item.closing<0?'negative':'positive'}">${brl.format(item.closing)}</td></tr>`).join('')}
+      <div class="table-wrap"><table><thead><tr><th>Mês</th><th>Parcelas no cartão</th><th>Aportes de investimento</th><th>Outras despesas</th><th>Receitas registradas</th><th>Saldo do mês</th><th>Saldo acumulado</th></tr></thead><tbody>
+      ${forecasts.map((item)=>`<tr><td class="nowrap" style="text-transform:capitalize">${fmtMonth(item.month)}</td><td class="nowrap">${brl.format(item.installments)}</td><td class="nowrap">${brl.format(item.investmentContributions)}</td><td class="nowrap">${brl.format(item.otherExpenses)}</td><td class="nowrap">${brl.format(item.income)}</td><td class="nowrap ${item.monthlyBalance<0?'negative':'positive'}">${brl.format(item.monthlyBalance)}</td><td class="nowrap ${item.closing<0?'negative':'positive'}">${brl.format(item.closing)}</td></tr>`).join('')}
       </tbody></table></div>
       <p class="help">A projeção considera as movimentações e parcelas cadastradas. Inclua rendas e despesas futuras para estimar o saldo com mais precisão.</p>
     </section>
@@ -847,6 +896,13 @@ $('#menu').addEventListener('click',() => {
 });
 document.addEventListener('change',(event) => {
   const { id,value } = event.target;
+  if(event.target.name==='product'&&event.target.closest('#invest-form')) {
+    const rate=$('#investment-rate');
+    const label=rate?.closest('.field');
+    if(label) label.childNodes[0].textContent=value==='CDI'?'Percentual do CDI (%)':'Rentabilidade anual (%)';
+    if(rate) rate.value=value==='CDI'?'100':'8';
+    $('#invest-help').innerHTML=value==='CDI'?`Ex.: 110% do CDI. Referência: ${CDI_ANNUAL_RATE.toLocaleString('pt-BR')}% a.a. em ${CDI_REFERENCE_DATE} (<a href="https://arquivos.b3.com.br/bdi/download/bdi/2026-11-27/BDI_02_20261127.pdf" target="_blank" rel="noopener">boletim B3</a>).`:'Use uma taxa anual efetiva. Projeções são estimativas; impostos, taxas e inflação podem alterar o resultado.';
+  }
   if (event.target.closest('#invest-form')) investmentResult();
   if (event.target.hasAttribute('data-area-visible')) {
     const area=all('area').find((entry)=>entry.name===event.target.dataset.areaVisible);
@@ -1028,9 +1084,11 @@ document.addEventListener('submit',async (event) => {
     }
     if (form.id === 'invest-form') {
       const id = state.invest || uid();
-      await save('investimento',id,readInvestment());
+      const item=readInvestment();
+      await save('investimento',id,item);
+      await syncInvestmentContributions(id,item);
       state.invest=id;
-      toast('Cenário salvo.');
+      toast(item.contributionMode==='monthly'?'Aporte mensal salvo e debitado do saldo.':'Aporte único debitado do saldo.');
     }
   if (form.id === 'delete-form') {
       const { type, id } = form.dataset;
@@ -1068,5 +1126,6 @@ window.addEventListener('hashchange',nav);
   state.records = state.demo ? samples : localAccount ? accountRecords : [];
   if (localAccount || state.demo) ensureAreas();
   if (localAccount || state.demo) ensureBenefitAreas(all('salario')[0]);
+  if (localAccount || state.demo) await processDueInvestmentContributions();
   nav();
 })();
