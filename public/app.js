@@ -68,6 +68,7 @@ const monthTransactions = (month) => allTransactions().filter((item) => monthOf(
 const newest = (list) => [...list].sort((a,b) => b.date.localeCompare(a.date));
 const amountBy = (list, kind) => sum(list.filter((item) => item.kind === kind));
 const areaOf = (item) => item.area || 'Conta principal';
+const expenseMoney = (amount) => `<span class="negative">− ${brl.format(Math.abs(amount))}</span>`;
 function installmentDate(date, offset) {
   const month=shiftMonth(monthOf(date),offset);
   const lastDay=new Date(parseDate(shiftMonth(month,1)+'-01').getTime()-86400000).getUTCDate();
@@ -286,7 +287,7 @@ function calendar() {
         const date = dayStamp(month,i+1);
         const total = sum(days.get(date) || []);
         const classes = [total?'has':'', date===today?'today':'', date===state.day?'sel':''].join(' ');
-        return `<button class="day ${classes}" data-action="select-day" data-date="${date}" aria-pressed="${date===state.day}" aria-label="${humanDate(date)}, gastos de ${brl.format(total)}" title="${brl.format(total)}"><span>${i+1}</span>${total ? `<small>${compact.format(total)}</small>` : ''}</button>`;
+        return `<button class="day ${classes}" data-action="select-day" data-date="${date}" aria-pressed="${date===state.day}" aria-label="${humanDate(date)}, gastos de ${total?`menos ${brl.format(total)}`:brl.format(0)}" title="${total?`− ${brl.format(total)}`:brl.format(0)}"><span>${i+1}</span>${total ? `<small>−${compact.format(total)}</small>` : ''}</button>`;
       }).join('')}
     </div>`;
 }
@@ -294,9 +295,9 @@ function dayDetails(compactView=false) {
   const date = state.day;
   const allDay = monthTransactions(monthOf(date)).filter((entry) => entry.date === date);
   const expenses = allDay.filter((item) => item.kind === 'expense');
-  if (compactView) return `<div class="day-summary"><span><strong>${humanDate(date)}</strong> · ${expenses.length} ${expenses.length === 1 ? 'gasto' : 'gastos'}</span><strong>${brl.format(sum(expenses))}</strong></div>
-    ${expenses.length ? `<p class="help">${expenses.slice(0,3).map((item) => escape(item.name)+' · '+brl.format(item.amount)).join('<br>')}${expenses.length > 3 ? '<br>Veja todos no calendário.' : ''}</p>` : ''}`;
-  return `<div class="calculation"><span>Total gasto em ${humanDate(date)}</span><strong class="stat-value">${brl.format(sum(expenses))}</strong></div>
+  if (compactView) return `<div class="day-summary"><span><strong>${humanDate(date)}</strong> · ${expenses.length} ${expenses.length === 1 ? 'gasto' : 'gastos'}</span><strong>${expenseMoney(sum(expenses))}</strong></div>
+    ${expenses.length ? `<p class="help">${expenses.slice(0,3).map((item) => escape(item.name)+' · '+expenseMoney(item.amount)).join('<br>')}${expenses.length > 3 ? '<br>Veja todos no calendário.' : ''}</p>` : ''}`;
+  return `<div class="calculation"><span>Total gasto em ${humanDate(date)}</span><strong class="stat-value negative">− ${brl.format(sum(expenses))}</strong></div>
     ${allDay.length ? transactionTable(allDay,true) : empty('Nenhum lançamento neste dia.')}
     <div class="form-actions">${btn('Adicionar neste dia','add-day','add','primary')}</div>`;
 }
@@ -305,11 +306,11 @@ function transactionTable(list, actions=false) {
   return `<div class="table-wrap"><table><thead><tr><th>Descrição</th><th>Data</th><th>Valor</th>${actions ? '<th>Ações</th>' : ''}</tr></thead><tbody>${list.map((item) => `<tr>
     <td><div class="tx"><span class="tile-icon ${item.kind === 'income' ? 'green' : ''}">${icon(symbols[item.category] || 'receipt_long')}</span><span><strong>${escape(item.name)}</strong><br><span class="muted small">${escape(item.category)} · ${item.creditCard?escape(cardLabel(item.cardId)):escape(areaOf(item))}${item.isInstallment?` · parcela ${item.installmentIndex}/${item.installmentCount}`:''}</span></span></div></td>
     <td class="nowrap">${item.date.slice(8,10)}/${item.date.slice(5,7)}</td><td class="nowrap ${item.kind==='income' ? 'positive' : 'negative'}">${item.kind==='income' ? '+' : '−'} ${brl.format(item.amount)}</td>
-    ${actions ? `<td><div class="controls nowrap" style="justify-content:end;flex-wrap:nowrap">${iconBtn('edit','Editar lançamento','edit-tx',`data-id="${item.id}"`)}${iconBtn('delete','Excluir lançamento','delete-tx',`data-id="${item.id}"`,'danger')}</div></td>` : ''}
+    ${actions ? `<td>${item.virtual?'<span class="muted small">Agendado</span>':`<div class="controls nowrap" style="justify-content:end;flex-wrap:nowrap">${iconBtn('edit','Editar lançamento','edit-tx',`data-id="${item.id}"`)}<button type="button" class="btn secondary danger delete-row" data-action="delete-tx" data-id="${item.id}">${icon('delete')}Excluir</button></div>`}</td>` : ''}
   </tr>`).join('')}</tbody></table></div>`;
 }
 function stat(title,value,note,glyph,cls='') {
-  return `<article class="card stat"><div class="stat-label"><span>${title}</span><span class="tile-icon ${cls}">${icon(glyph)}</span></div><strong class="stat-value">${brl.format(value)}</strong><span class="stat-note">${note}</span></article>`;
+  return `<article class="card stat"><div class="stat-label"><span>${title}</span><span class="tile-icon ${cls}">${icon(glyph)}</span></div><strong class="stat-value ${value<0?'negative':''}">${brl.format(value)}</strong><span class="stat-note">${note}</span></article>`;
 }
 function overview() {
   const items = monthTransactions(state.month);
@@ -322,8 +323,8 @@ function overview() {
     stat('Saldo total',totalBalance(),'Todas as áreas','account_balance_wallet','blue'),
     stat('Saldo do mês',round(inc-exp),'Receitas menos despesas','account_balance_wallet'),
     stat('Receitas',inc,`${items.filter((x) => x.kind==='income').length} entradas no mês`,'south_west','green'),
-    stat('Despesas',exp,`${items.filter((x) => x.kind==='expense').length} saídas no mês`,'north_east','rose'),
-    stat('Média semanal',exp / (new Date(parseDate(shiftMonth(state.month,1)+'-01').getTime()-86400000).getUTCDate() / 7),'Média semanal do mês','date_range','blue'),
+    stat('Despesas',-exp,`${items.filter((x) => x.kind==='expense').length} saídas no mês`,'north_east','rose'),
+    stat('Média semanal',-exp / (new Date(parseDate(shiftMonth(state.month,1)+'-01').getTime()-86400000).getUTCDate() / 7),'Média semanal do mês','date_range','blue'),
   ];
   const firstName = state.demo ? 'Alex' : state.owner?.split(' ')[0];
   return head(firstName ? 'Olá, '+escape(firstName)+'!' : 'Visão geral','Acompanhe o que entrou, saiu e ficou no seu bolso.',monthControl('month',state.month,'Mês da visão geral'))+
@@ -341,14 +342,14 @@ function overview() {
       <div class="split">
         <section class="card panel">${panelHead('Fluxo do mês','Evolução acumulada de receitas e despesas')}
           <div class="legend"><span><i class="dot green"></i> Receitas</span><span><i class="dot rose"></i> Despesas</span></div>
-          <canvas class="chart" id="flow" role="img" aria-label="Receitas acumuladas ${brl.format(inc)} e despesas acumuladas ${brl.format(exp)} no mês"></canvas>
+          <canvas class="chart" id="flow" role="img" aria-label="Receitas acumuladas ${brl.format(inc)} e despesas acumuladas ${brl.format(-exp)} no mês"></canvas>
         </section>
         <section class="card panel">${panelHead('Calendário de gastos','Selecione um dia para ver os detalhes','<a class="text-btn" href="#calendario">Ver calendário</a>')}
           ${calendar()}${dayDetails(true)}
         </section>
       </div>
       <section class="card panel">${panelHead('Lançamentos recentes', 'Movimentações do mês selecionado','<a class="text-btn" href="#movimentos">Ver lançamentos</a>')}
-        ${items.length ? transactionTable(newest(items).slice(0,5)) : empty('Comece registrando uma receita ou uma despesa.<br>'+btn('Novo lançamento','add','add','primary'))}
+        ${items.length ? transactionTable(newest(items).slice(0,5),true) : empty('Comece registrando uma receita ou uma despesa.<br>'+btn('Novo lançamento','add','add','primary'))}
       </section>`;
 }
 
@@ -370,7 +371,7 @@ function calendarPage() {
   const expenses = monthTransactions(state.calMonth).filter((item) => item.kind === 'expense');
   return head('Calendário de gastos','Veja quanto você gastou em cada dia e consulte os lançamentos.')+
     `<div class="split">
-      <section class="card panel">${panelHead('Gastos no mês',`${brl.format(sum(expenses))} em ${expenses.length} lançamentos`,btn('Hoje','today','today'))}
+      <section class="card panel">${panelHead('Gastos no mês',`− ${brl.format(sum(expenses))} em ${expenses.length} lançamentos`,btn('Hoje','today','today'))}
       ${calendar()}</section>
       <section class="card panel">${panelHead('Detalhes do dia','Receitas e despesas do dia selecionado')}${dayDetails()}</section>
     </div>`;
@@ -601,8 +602,8 @@ function reportPage() {
     const delta = round(main-other);
     return `<span class="${delta===0?'muted':''}">${delta>0?'+':''}${brl.format(delta)}</span>${other>0 ? `<span class="muted small"> · ${new Intl.NumberFormat('pt-BR',{style:'percent',maximumFractionDigits:1,signDisplay:'exceptZero'}).format(delta/other)}</span>` : ''}`;
   };
-  const reportTable = (pairs) => `<div class="table-wrap"><table><thead><tr><th>Indicador</th><th style="text-transform:capitalize">${fmtMonth(state.month)}</th><th style="text-transform:capitalize">${fmtMonth(state.compare)}</th><th>Diferença</th></tr></thead><tbody>
-    ${pairs.map(([label,left,right]) => `<tr><td><strong>${escape(label)}</strong></td><td class="nowrap">${brl.format(left)}</td><td class="nowrap">${brl.format(right)}</td><td class="nowrap">${variation(left,right)}</td></tr>`).join('')}</tbody></table></div>`;
+  const reportTable = (pairs,expenseRows=false) => `<div class="table-wrap"><table><thead><tr><th>Indicador</th><th style="text-transform:capitalize">${fmtMonth(state.month)}</th><th style="text-transform:capitalize">${fmtMonth(state.compare)}</th><th>Diferença</th></tr></thead><tbody>
+    ${pairs.map(([label,left,right]) => { const expense=expenseRows||label==='Despesas'; return `<tr><td><strong>${escape(label)}</strong></td><td class="nowrap">${expense?expenseMoney(left):brl.format(left)}</td><td class="nowrap">${expense?expenseMoney(right):brl.format(right)}</td><td class="nowrap">${variation(left,right)}</td></tr>`; }).join('')}</tbody></table></div>`;
   const max = Math.max(1, ...list.map((name) => costs(base,name)));
   return head('Relatórios','Compare dois meses e veja quais categorias mais pesaram no orçamento.')+
     `<section class="card panel">
@@ -619,16 +620,16 @@ function reportPage() {
     <section class="card panel">${panelHead('Projeção dos próximos meses','Compras parceladas e aportes mensais reduzem o saldo previsto nos meses correspondentes.')}
       <div class="controls projection-controls">${field('Meses para projetar',`<select id="projection-months">${[3,6,12,24,60].map((months)=>`<option value="${months}" ${state.projectionMonths===months?'selected':''}>${months} meses</option>`).join('')}</select>`)}</div>
       <div class="table-wrap"><table><thead><tr><th>Mês</th><th>Parcelas no cartão</th><th>Aportes de investimento</th><th>Outras despesas</th><th>Receitas registradas</th><th>Saldo do mês</th><th>Saldo acumulado</th></tr></thead><tbody>
-      ${forecasts.map((item)=>`<tr><td class="nowrap" style="text-transform:capitalize">${fmtMonth(item.month)}</td><td class="nowrap">${brl.format(item.installments)}</td><td class="nowrap">${brl.format(item.investmentContributions)}</td><td class="nowrap">${brl.format(item.otherExpenses)}</td><td class="nowrap">${brl.format(item.income)}</td><td class="nowrap ${item.monthlyBalance<0?'negative':'positive'}">${brl.format(item.monthlyBalance)}</td><td class="nowrap ${item.closing<0?'negative':'positive'}">${brl.format(item.closing)}</td></tr>`).join('')}
+      ${forecasts.map((item)=>`<tr><td class="nowrap" style="text-transform:capitalize">${fmtMonth(item.month)}</td><td class="nowrap">${expenseMoney(item.installments)}</td><td class="nowrap">${expenseMoney(item.investmentContributions)}</td><td class="nowrap">${expenseMoney(item.otherExpenses)}</td><td class="nowrap">${brl.format(item.income)}</td><td class="nowrap ${item.monthlyBalance<0?'negative':'positive'}">${brl.format(item.monthlyBalance)}</td><td class="nowrap ${item.closing<0?'negative':'positive'}">${brl.format(item.closing)}</td></tr>`).join('')}
       </tbody></table></div>
       <p class="help">A projeção considera as movimentações e parcelas cadastradas. Inclua rendas e despesas futuras para estimar o saldo com mais precisão.</p>
     </section>
     <div class="split">
-      <section class="card panel">${panelHead('Despesas por categoria','Comparativo entre os períodos selecionados.')}${list.length ? reportTable(list.map((name) => [name,costs(base,name),costs(prior,name)])) : empty('Nenhuma despesa nos meses selecionados.')}</section>
+      <section class="card panel">${panelHead('Despesas por categoria','Comparativo entre os períodos selecionados.')}${list.length ? reportTable(list.map((name) => [name,costs(base,name),costs(prior,name)]),true) : empty('Nenhuma despesa nos meses selecionados.')}</section>
       <section class="card panel">${panelHead('Distribuição das despesas','Gastos por categoria no mês principal.')}
         ${baseExp ? `<div class="report-bars">${list.filter((name) => costs(base,name)>0).map((name) => {
           const cost = costs(base,name);
-          return `<div class="bar-line"><strong>${escape(name)}</strong><div class="bar-track" aria-hidden="true"><div class="bar-fill" style="width:${cost/max*100}%"></div></div><span>${brl.format(cost)}</span></div>`;
+          return `<div class="bar-line"><strong>${escape(name)}</strong><div class="bar-track" aria-hidden="true"><div class="bar-fill" style="width:${cost/max*100}%"></div></div>${expenseMoney(cost)}</div>`;
         }).join('')}</div>` : empty('Sem despesas no mês principal.')}
       </section>
     </div>`;
