@@ -36,7 +36,7 @@ const sections = {
   investimentos: ['Investimentos', 'show_chart'],
   relatorios: ['Relatórios', 'bar_chart'],
 };
-const categories = ['Alimentação','Casa','Educação','Lazer','Outros','Premiação','Renda extra','Salário','Saúde','Transporte','Vestuário'];
+const categories = ['Alimentação','Benefícios','Casa','Educação','Lazer','Outros','Premiação','Renda extra','Salário','Saúde','Transporte','Vestuário'];
 const products = ['CLIC','CDI','Tesouro Direto','CDB','Porquinho','Ações'];
 const areas = ['Conta principal','Dinheiro','Reserva','Investimentos'];
 const symbols = {Alimentação:'restaurant',Casa:'home',Educação:'school',Lazer:'movie',Premiação:'redeem',Salário:'payments',Saúde:'favorite',Transporte:'directions_bus',Vestuário:'checkroom'};
@@ -65,6 +65,35 @@ const monthTransactions = (month) => all('movimento').filter((item) => monthOf(i
 const newest = (list) => [...list].sort((a,b) => b.date.localeCompare(a.date));
 const amountBy = (list, kind) => sum(list.filter((item) => item.kind === kind));
 const areaOf = (item) => item.area || 'Conta principal';
+const benefitKey = (name) => name.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+const benefitAreas = () => all('area').filter((item)=>item.benefit===true);
+function ensureBenefitAreas(config) {
+  let changed=false;
+  for (const item of config?.benefits || []) {
+    if (!item.benefit || !String(item.name||'').trim()) continue;
+    const name=String(item.name).trim();
+    const key=benefitKey(name);
+    if (all('area').some((area)=>area.benefitKey===key)) continue;
+    state.records.push({type:'area',id:'beneficio-'+key,name,benefit:true,benefitKey:key,balance:0,hidden:false});
+    changed=true;
+  }
+  if (changed) persistRecords();
+}
+async function creditSalaryBenefits(date, config) {
+  ensureBenefitAreas(config);
+  for (const item of (config?.benefits||[]).filter((entry)=>entry.benefit&&String(entry.name||'').trim()&&entry.amount>0)) {
+    const key=benefitKey(item.name);
+    const area=benefitAreas().find((entry)=>entry.benefitKey===key);
+    if (!area) continue;
+    await save('movimento','beneficio-'+monthOf(date)+'-'+key,{
+      name:item.name+' recebido',amount:item.amount,date,category:'Benefícios',kind:'income',area:area.name,source:'benefit-salary',
+    });
+  }
+}
+async function saveSalaryPayment(date, config, amount) {
+  await save('movimento','salario-'+monthOf(date),{name:'Salário mensal',amount,date,category:'Salário',kind:'income',area:'Conta principal'});
+  await creditSalaryBenefits(date,config);
+}
 const ensureAreas = () => {
   if (!all('area').length) {
     for (const name of areas) state.records.push({type:'area',id:'area-'+name.toLowerCase().replace(/[^a-z0-9]+/g,'-'),name,balance:0,hidden:false});
@@ -210,7 +239,9 @@ function stat(title,value,note,glyph,cls='') {
 function overview() {
   const items = monthTransactions(state.month);
   const inc = amountBy(items,'income'), exp = amountBy(items,'expense');
-  const configured=all('area');
+  const configured=all('area').filter((area)=>!area.benefit);
+  const configuredBenefits=benefitAreas();
+  const visibleBenefits=configuredBenefits.filter((area)=>!area.hidden);
   const visibleAreas=configured.filter((area)=>!area.hidden);
   const stats = [
     stat('Saldo total',totalBalance(),'Todas as áreas','account_balance_wallet','blue'),
@@ -226,6 +257,10 @@ function overview() {
       ${!visibleAreas.length?empty('Nenhuma área selecionada para exibição.'):''}</div>
       <div class="area-settings">${configured.map((area)=>`<label class="check"><input type="checkbox" data-area-visible="${escape(area.name)}" ${!area.hidden?'checked':''}> ${escape(area.name)}</label>`).join('')}
       ${btn('Gerenciar áreas','manage-areas','tune')}</div>
+    </section>
+    <section class="card panel benefit-overview">${panelHead('Benefícios','Acompanhe o saldo de cada benefício recebido.')}
+      ${visibleBenefits.length?`<div class="area-balance-grid">${visibleBenefits.map((area)=>stat(escape(area.name),balanceByArea(area.name),'Disponível para usar','card_giftcard','green')).join('')}</div>`:empty('Salve seus benefícios na aba Salário e benefícios para acompanhar o saldo aqui.')}
+      ${configuredBenefits.length?`<div class="area-settings">${configuredBenefits.map((area)=>`<label class="check"><input type="checkbox" data-benefit-visible="${escape(area.benefitKey)}" ${!area.hidden?'checked':''}> ${escape(area.name)}</label>`).join('')}</div>`:''}
     </section>
     <section class="stats" aria-label="Resumo mensal">${stats.join('')}</section>
       <div class="split">
@@ -286,6 +321,7 @@ function row(label, value, cls='') {
 }
 function salaryPage() {
   const config = all('salario')[0] || salaryDefaults();
+  const availableBenefits=benefitAreas();
   const nextSalary = nextBusinessDay(today,5);
   return head('Salário e benefícios','Calcule o salário líquido, organize os benefícios e registre o pagamento.')+
   `<div class="split">
@@ -317,7 +353,16 @@ function salaryPage() {
       <div class="form-actions">${btn('Registrar salário líquido','record-salary','receipt_long')}</div>
       <p class="help">Escolha se quer estimar INSS e IRRF. A opção sem carteira assinada desativa esses descontos automaticamente. Consulte as tabelas de <a href="https://www.gov.br/inss/pt-br/direitos-e-deveres/inscricao-e-contribuicao/tabela-de-contribuicao-mensal" target="_blank" rel="noopener">INSS</a> e <a href="https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/tabelas/2026" target="_blank" rel="noopener">IRRF</a> usadas como referência para CLT.</p>
     </section>
-  </div>`;
+  </div>
+  <section class="card panel benefit-launch">${panelHead('Lançar uso de benefício','Escolha o benefício, informe o gasto e selecione o dia no calendário.')}
+    ${availableBenefits.length?`<form id="benefit-spend-form"><div class="grid-fields">
+      ${field('Benefício',`<select name="area" required>${availableBenefits.map((area)=>`<option value="${escape(area.name)}">${escape(area.name)} · saldo ${brl.format(balanceByArea(area.name))}</option>`).join('')}</select>`)}
+      ${field('Descrição do gasto','<input name="name" maxlength="100" required placeholder="Ex. Compra no mercado">')}
+      ${field('Valor (R$)',moneyInput('amount',undefined,.01))}
+      ${field('Dia do gasto',`<input type="date" name="date" min="1900-01-01" max="2199-12-31" value="${today}" required>`)}
+    </div><p class="error" role="alert"></p><div class="form-actions"><button class="btn primary">Lançar benefício</button></div></form>`:
+      empty('Salve o cálculo do salário com ao menos um item marcado como benefício para habilitar os lançamentos.')}
+  </section>`;
 }
 function readSalary() {
   const form = $('#salary-form');
@@ -593,7 +638,8 @@ function transactionDialog(item = {}) {
       ${field('Valor (R$)',moneyInput('amount',amount,.01))}
       ${field('Data',`<input type="date" name="date" min="1900-01-01" max="2199-12-31" value="${date}" required>`)}
       ${field('Categoria',`<input name="category" list="category-list" maxlength="50" required value="${escape(category)}"><datalist id="category-list">${options(extraCategories,'')}</datalist>`)}
-      ${field('Conta / área',`<select name="area">${options(all('area').map((entry)=>entry.name),chosenArea)}</select>`)}
+      ${field('Conta / área',`<select name="area"><optgroup label="Contas e áreas">${all('area').filter((entry)=>!entry.benefit).map((entry)=>`<option value="${escape(entry.name)}" ${entry.name===chosenArea?'selected':''}>${escape(entry.name)} · saldo ${brl.format(balanceByArea(entry.name))}</option>`).join('')}</optgroup>
+        ${benefitAreas().length?`<optgroup label="Benefícios">${benefitAreas().map((entry)=>`<option value="${escape(entry.name)}" ${entry.name===chosenArea?'selected':''}>${escape(entry.name)} · saldo ${brl.format(balanceByArea(entry.name))}</option>`).join('')}</optgroup>`:''}</select>`)}
     </div><div id="saved-salary-detail" class="help">${salaryConfig?'': ''}</div><p class="error" role="alert"></p>
     <div class="form-actions">${btn('Cancelar','close')}<button class="btn primary">${icon('save')} Salvar lançamento</button></div>
     </form>`);
@@ -712,9 +758,9 @@ const handlers = {
     const result = salary(data);
     if (result.net <= 0) { toast('Preencha um salário líquido positivo antes de registrar.'); return; }
     void save('salario','config',data).then(() => {
+      ensureBenefitAreas(data);
       if (data.autoSalary) return saveNextSalary(data,result.net);
-      const id = 'salario-' + monthOf(data.date);
-      return save('movimento',id,{name:'Salário mensal',amount:result.net,date:data.date,category:'Salário',kind:'income',area:'Conta principal'});
+      return saveSalaryPayment(data.date,data,result.net);
     }).then(() => { render(); toast('Salário, benefícios e recebimento salvos.'); })
       .catch((error) => toast(error.message));
   },
@@ -734,6 +780,11 @@ document.addEventListener('change',(event) => {
   if (event.target.closest('#invest-form')) investmentResult();
   if (event.target.hasAttribute('data-area-visible')) {
     const area=all('area').find((entry)=>entry.name===event.target.dataset.areaVisible);
+    if (area) { area.hidden=!event.target.checked; persistRecords(); render(); }
+    return;
+  }
+  if (event.target.hasAttribute('data-benefit-visible')) {
+    const area=benefitAreas().find((entry)=>entry.benefitKey===event.target.dataset.benefitVisible);
     if (area) { area.hidden=!event.target.checked; persistRecords(); render(); }
     return;
   }
@@ -772,7 +823,7 @@ document.addEventListener('input',(event) => {
 });
 document.addEventListener('submit',async (event) => {
   const form=event.target;
-  if (!['auth-form','profile-form','tx-form','salary-form','invest-form','delete-form','areas-form'].includes(form.id)) return;
+  if (!['auth-form','profile-form','tx-form','salary-form','invest-form','delete-form','areas-form','benefit-spend-form'].includes(form.id)) return;
   event.preventDefault();
   const error = $('.error',form);
   error.textContent='';
@@ -799,6 +850,7 @@ document.addEventListener('submit',async (event) => {
       accountRecords = localAccount.records || [];
       state.records = accountRecords;
       ensureAreas();
+      ensureBenefitAreas(all('salario')[0]);
       state.fault = '';
       nav();
       return;
@@ -833,13 +885,22 @@ document.addEventListener('submit',async (event) => {
     if (form.id === 'tx-form') {
       const values = new FormData(form);
       const transaction = Object.fromEntries(values.entries());
+      const savedSalary=transaction.kind==='salary';
       transaction.amount = Number(transaction.amount);
       transaction.name = transaction.name.trim();
       transaction.category = transaction.category.trim();
       transaction.area = transaction.area || 'Conta principal';
       if (transaction.kind === 'salary') transaction.kind = 'income';
       if (!transaction.name || !transaction.category) throw new Error('Informe a descrição e a categoria.');
-      await save('movimento',form.dataset.id || uid(),transaction);
+      if (transaction.kind==='expense') {
+        const selectedArea=benefitAreas().find((area)=>area.name===transaction.area);
+        const previous=all('movimento').find((entry)=>entry.id===form.dataset.id);
+        const available=selectedArea?balanceByArea(selectedArea.name)+(previous&&previous.kind==='expense'&&areaOf(previous)===selectedArea.name?previous.amount:0):0;
+        if (selectedArea&&transaction.amount>available) throw new Error(`Saldo insuficiente. Disponível neste benefício: ${brl.format(available)}.`);
+      }
+      const id=savedSalary?'salario-'+monthOf(transaction.date):(form.dataset.id || uid());
+      await save('movimento',id,transaction);
+      if (savedSalary) await creditSalaryBenefits(transaction.date,all('salario')[0]);
       if (state.page === 'calendario') { state.calMonth=monthOf(transaction.date); state.day=transaction.date; }
       else if (state.page === 'inicio' || state.page === 'movimentos') setMonth(monthOf(transaction.date));
       dialog.close();
@@ -849,7 +910,18 @@ document.addEventListener('submit',async (event) => {
       const data = readSalary();
       if (data.benefits.some((item) => !item.name)) throw new Error('Informe o nome de cada item.');
       await save('salario','config',data);
+      ensureBenefitAreas(data);
       toast('Cálculo de salário salvo.');
+    }
+    if (form.id === 'benefit-spend-form') {
+      const values=Object.fromEntries(new FormData(form));
+      const area=benefitAreas().find((entry)=>entry.name===values.area);
+      if (!area) throw new Error('Selecione um benefício disponível.');
+      const amount=Number(values.amount);
+      const available=balanceByArea(area.name);
+      if (amount>available) throw new Error(`Saldo insuficiente. Disponível neste benefício: ${brl.format(available)}.`);
+      await save('movimento',uid(),{name:values.name.trim(),amount,date:values.date,category:'Benefícios',kind:'expense',area:area.name});
+      toast('Gasto do benefício lançado.');
     }
     if (form.id === 'invest-form') {
       const id = state.invest || uid();
@@ -872,7 +944,8 @@ async function saveNextSalary(config, amount) {
   const date=nextBusinessDay(today,5);
   const id='salario-'+monthOf(date);
   const existing=all('movimento').find((item)=>item.id===id);
-  if (!existing) await save('movimento',id,{name:'Salário mensal',amount,date,category:'Salário',kind:'income',area:'Conta principal'});
+  if (!existing) await saveSalaryPayment(date,config,amount);
+  else await creditSalaryBenefits(date,config);
 }
 let resize;
 window.addEventListener('resize',() => {
@@ -891,5 +964,6 @@ window.addEventListener('hashchange',nav);
   state.demo = new URL(location.href).searchParams.get('demo') === '1';
   state.records = state.demo ? samples : localAccount ? accountRecords : [];
   if (localAccount || state.demo) ensureAreas();
+  if (localAccount || state.demo) ensureBenefitAreas(all('salario')[0]);
   nav();
 })();

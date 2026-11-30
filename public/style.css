@@ -148,6 +148,9 @@ label.field { display:grid; gap:5px; align-content:start; font-size:.89rem; font
 .stock-scenarios { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:9px; margin-top:14px }
 .stock-scenario { display:grid; gap:7px; padding:11px; border:1px solid var(--line); border-radius:9px; font-size:.78rem }
 .stock-scenario strong { font-size:1rem; overflow-wrap:anywhere }
+.benefit-launch { border-top:3px solid var(--primary) }
+.benefit-overview .stat { border-top-color:#6f9b80 }
+:root[data-theme=dark] .benefit-overview .stat { border-top-color:#78bd94 }
 @media(max-width:660px) { .area-edit-row { grid-template-columns:1fr }.area-edit-row .check { grid-column:auto }.stock-scenarios { grid-template-columns:1fr } }
 @media(max-width:880px){:root[data-theme=dark] .sidebar{background:#1d242b}}
 .topbar > .top-actions { margin-left:auto; flex-wrap:nowrap }
