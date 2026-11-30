@@ -595,14 +595,16 @@ function reportPage() {
   const openingTotal=round(monthlyByArea.reduce((total,row)=>total+row[1],0));
   const closingTotal=round(monthlyByArea.reduce((total,row)=>total+row[2],0));
   const monthlyChange=round(closingTotal-openingTotal);
+  const benefitNames=new Set(benefitAreas().map((area)=>area.name));
   const forecasts=Array.from({length:state.projectionMonths},(_,index)=>{
     const month=shiftMonth(state.month,index+1);
     const items=monthTransactions(month);
     const income=amountBy(items,'income');
+    const benefitsReceived=sum(items.filter((item)=>item.kind==='income'&&benefitNames.has(areaOf(item))));
     const expenses=amountBy(items,'expense');
     const installments=sum(items.filter((item)=>item.kind==='expense'&&item.isInstallment));
     const investmentContributions=sum(items.filter((item)=>item.kind==='expense'&&(item.source==='investment-contribution'||item.investmentId)));
-    return {month,installments,investmentContributions,otherExpenses:round(expenses-installments-investmentContributions),income,monthlyBalance:round(income-expenses),fixedClosing:balanceAtMonthWithoutBenefits(month),closing:balanceAtMonth(month)};
+    return {month,installments,investmentContributions,otherExpenses:round(expenses-installments-investmentContributions),benefitsReceived,monthlyBalance:round(income-expenses),fixedClosing:balanceAtMonthWithoutBenefits(month),closing:balanceAtMonth(month)};
   });
   const list = [...new Set([...base,...prior].filter((x) => x.kind==='expense').map((x) => x.category))]
     .sort((a,b) => costs(base,b)+costs(prior,b)-costs(base,a)-costs(prior,a));
@@ -627,10 +629,10 @@ function reportPage() {
     </section>
     <section class="card panel">${panelHead('Projeção dos próximos meses','Compras parceladas e aportes mensais reduzem o saldo previsto nos meses correspondentes.')}
       <div class="controls projection-controls">${field('Meses para projetar',`<select id="projection-months">${[3,6,12,24,60].map((months)=>`<option value="${months}" ${state.projectionMonths===months?'selected':''}>${months} meses</option>`).join('')}</select>`)}</div>
-      <div class="table-wrap"><table><thead><tr><th>Mês</th><th>Parcelas no cartão</th><th>Aportes de investimento</th><th>Outras despesas</th><th>Receitas registradas</th><th>Saldo do mês</th><th>Saldo fixo</th><th>Saldo acumulado</th></tr></thead><tbody>
-      ${forecasts.map((item)=>`<tr><td class="nowrap" style="text-transform:capitalize">${fmtMonth(item.month)}</td><td class="nowrap">${expenseMoney(item.installments)}</td><td class="nowrap">${expenseMoney(item.investmentContributions)}</td><td class="nowrap">${expenseMoney(item.otherExpenses)}</td><td class="nowrap">${brl.format(item.income)}</td><td class="nowrap ${item.monthlyBalance<0?'negative':'positive'}">${brl.format(item.monthlyBalance)}</td><td class="nowrap ${item.fixedClosing<0?'negative':''}">${brl.format(item.fixedClosing)}</td><td class="nowrap ${item.closing<0?'negative':'positive'}">${brl.format(item.closing)}</td></tr>`).join('')}
+      <div class="table-wrap"><table><thead><tr><th>Mês</th><th>Parcelas no cartão</th><th>Aportes de investimento</th><th>Outras despesas</th><th>Saldo benefícios</th><th>Saldo do mês</th><th>Saldo fixo</th><th>Saldo acumulado</th></tr></thead><tbody>
+      ${forecasts.map((item)=>`<tr><td class="nowrap" style="text-transform:capitalize">${fmtMonth(item.month)}</td><td class="nowrap">${expenseMoney(item.installments)}</td><td class="nowrap">${expenseMoney(item.investmentContributions)}</td><td class="nowrap">${expenseMoney(item.otherExpenses)}</td><td class="nowrap">${brl.format(item.benefitsReceived)}</td><td class="nowrap ${item.monthlyBalance<0?'negative':'positive'}">${brl.format(item.monthlyBalance)}</td><td class="nowrap ${item.fixedClosing<0?'negative':''}">${brl.format(item.fixedClosing)}</td><td class="nowrap ${item.closing<0?'negative':'positive'}">${brl.format(item.closing)}</td></tr>`).join('')}
       </tbody></table></div>
-      <p class="help">A projeção considera as movimentações e parcelas cadastradas. Inclua rendas e despesas futuras para estimar o saldo com mais precisão.</p>
+      <p class="help">Saldo fixo considera salários, outras receitas e despesas fora dos benefícios. Saldo benefícios soma os benefícios recebidos no mês. A projeção atualiza com os lançamentos cadastrados.</p>
     </section>
     <div class="split">
       <section class="card panel">${panelHead('Despesas por categoria','Comparativo entre os períodos selecionados.')}${list.length ? reportTable(list.map((name) => [name,costs(base,name),costs(prior,name)]),true) : empty('Nenhuma despesa nos meses selecionados.')}</section>
