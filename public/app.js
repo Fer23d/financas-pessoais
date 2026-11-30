@@ -99,8 +99,9 @@ const allTransactions = () => [...all('movimento'),...plannedInvestmentTransacti
 const transactionsThrough = (date) => allTransactions().filter((item)=>item.date<=date);
 const benefitKey = (name) => name.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
 const benefitAreas = () => all('area').filter((item)=>item.benefit===true);
-const cardUsage = (id, excludeId='') => round(all('movimento').filter((item)=>item.creditCard&&item.cardId===id&&item.id!==excludeId)
-  .flatMap(cardInstallments).filter((item)=>item.date>=today).reduce((total,item)=>total+item.amount,0));
+const cardMonthUsage = (id, month, excludeId='') => round(all('movimento').filter((item)=>item.creditCard&&item.cardId===id&&item.id!==excludeId)
+  .flatMap(cardInstallments).filter((item)=>monthOf(item.date)===month).reduce((total,item)=>total+item.amount,0));
+const cardUsage = (id) => cardMonthUsage(id,currentMonth);
 const cardLabel = (id) => { const card=all('cartao').find((item)=>item.id===id); return card?`${card.name} · final ${card.lastFour}`:'Cartão de crédito'; };
 function ensureBenefitAreas(config) {
   let changed=false;
@@ -304,7 +305,7 @@ function dayDetails(compactView=false) {
 function transactionTable(list, actions=false) {
   if (!list.length) return empty('Nenhum lançamento neste período.');
   return `<div class="table-wrap"><table><thead><tr><th>Descrição</th><th>Data</th><th>Valor</th>${actions ? '<th>Ações</th>' : ''}</tr></thead><tbody>${list.map((item) => `<tr>
-    <td><div class="tx"><span class="tile-icon ${item.kind === 'income' ? 'green' : ''}">${icon(symbols[item.category] || 'receipt_long')}</span><span><strong>${escape(item.name)}</strong><br><span class="muted small">${escape(item.category)} · ${item.creditCard?escape(cardLabel(item.cardId)):escape(areaOf(item))}${item.isInstallment?` · parcela ${item.installmentIndex}/${item.installmentCount}`:''}</span></span></div></td>
+    <td><div class="tx"><span class="tile-icon ${item.kind === 'income' ? 'green' : ''}">${icon(symbols[item.category] || 'receipt_long')}</span><span><strong>${escape(item.name)}</strong><br><span class="muted small">${item.creditCard?escape(cardLabel(item.cardId)):`${escape(item.category)} · ${escape(areaOf(item))}`}${item.isInstallment?` · parcela ${item.installmentIndex}/${item.installmentCount}`:''}</span></span></div></td>
     <td class="nowrap">${item.date.slice(8,10)}/${item.date.slice(5,7)}</td><td class="nowrap ${item.kind==='income' ? 'positive' : 'negative'}">${item.kind==='income' ? '+' : '−'} ${brl.format(item.amount)}</td>
     ${actions ? `<td>${item.virtual?'<span class="muted small">Agendado</span>':`<div class="controls nowrap" style="justify-content:end;flex-wrap:nowrap">${iconBtn('edit','Editar lançamento','edit-tx',`data-id="${item.id}"`)}<button type="button" class="btn secondary danger delete-row" data-action="delete-tx" data-id="${item.id}">${icon('delete')}Excluir</button></div>`}</td>` : ''}
   </tr>`).join('')}</tbody></table></div>`;
@@ -559,7 +560,7 @@ function creditCardsPage() {
   const cards=all('cartao');
   return head('Cartões','Organize limites e acompanhe as parcelas que comprometem cada cartão.',btn('Adicionar cartão','add-card','add','primary'))+
     `<section class="card panel">${panelHead('Meus cartões','Informe o nome, os quatro últimos dígitos e o limite de cada cartão.')}
-      ${cards.length?`<div class="area-balance-grid">${cards.map((card)=>{const used=cardUsage(card.id),available=round(card.limit-used);return `<article class="card stat"><div class="stat-label"><span>${escape(card.name)}${card.active===false?' · Inativo':''}</span><span class="tile-icon blue">${icon('credit_card')}</span></div><strong class="stat-value">${brl.format(available)}</strong><span class="stat-note">Disponível · limite ${brl.format(card.limit)}</span><div class="summary-row"><span>Final ${escape(card.lastFour)}</span><strong>${brl.format(used)} comprometidos</strong></div><div class="form-actions">${iconBtn('edit','Editar cartão','edit-card',`data-id="${escape(card.id)}"`)}</div></article>`}).join('')}</div>`:empty('Nenhum cartão cadastrado. Adicione um para vincular compras e acompanhar as parcelas futuras.')}
+      ${cards.length?`<div class="area-balance-grid">${cards.map((card)=>{const used=cardUsage(card.id),available=round(card.limit-used);return `<article class="card stat"><div class="stat-label"><span>${escape(card.name)}${card.active===false?' · Inativo':''}</span><span class="tile-icon blue">${icon('credit_card')}</span></div><strong class="stat-value">${brl.format(available)}</strong><span class="stat-note">Disponível neste mês · limite ${brl.format(card.limit)}</span><div class="summary-row"><span>Final ${escape(card.lastFour)}</span><strong>${brl.format(used)} usados neste mês</strong></div><div class="form-actions">${iconBtn('edit','Editar cartão','edit-card',`data-id="${escape(card.id)}"`)}</div></article>`}).join('')}</div>`:empty('Nenhum cartão cadastrado. Adicione um para vincular compras e acompanhar as parcelas futuras.')}
     </section>`;
 }
 function cardDialog(item={}) {
@@ -755,7 +756,7 @@ function transactionDialog(item = {}) {
         ${field('Dividir em quantas parcelas?',`<input type="number" name="installments" min="1" max="600" step="1" value="${installments}" required>`)}
         <p class="help">A data acima será a primeira parcela. As demais entram nos meses seguintes; a última ajusta eventuais centavos.</p>
       </div>
-      ${field('Categoria',`<input name="category" list="category-list" maxlength="50" required value="${escape(category)}"><datalist id="category-list">${options(extraCategories,'')}</datalist>`)}
+      <div class="full" id="category-field" ${creditCard?'hidden':''}>${field('Categoria',`<input name="category" list="category-list" maxlength="50" ${creditCard?'':'required'} value="${escape(category)}"><datalist id="category-list">${options(extraCategories,'')}</datalist>`)}</div>
       ${benefits.length?`<label class="check full" id="benefit-source-option"><input type="checkbox" id="use-benefit" name="useBenefit" ${selectedBenefit?'checked':''}> Retirar saldo de benefícios</label><div id="benefit-area-field" class="full" ${selectedBenefit?'':'hidden'}>${field('Benefício',`<select name="benefitArea">${benefits.map((entry)=>`<option value="${escape(entry.name)}" ${entry===selectedBenefit?'selected':''}>${escape(entry.name)} · saldo ${brl.format(balanceByArea(entry.name))}</option>`).join('')}</select>`)}</div>`:''}
       ${field('Conta / área',`<select name="area" ${selectedBenefit?'disabled':''}>${all('area').filter((entry)=>!entry.benefit).map((entry)=>`<option value="${escape(entry.name)}" ${entry.name===chosenArea||(!selectedBenefit&&entry.name==='Conta principal')?'selected':''}>${escape(entry.name)} · saldo ${brl.format(balanceByArea(entry.name))}</option>`).join('')}</select>`)}
     </div><div id="saved-salary-detail" class="help">${salaryConfig?'': ''}</div><p class="error" role="alert"></p>
@@ -933,6 +934,8 @@ document.addEventListener('change',(event) => {
   if (event.target.name==='kind' && value!=='expense') {
     if ($('#credit-card')) $('#credit-card').checked=false;
     if ($('#installment-fields')) $('#installment-fields').hidden=true;
+    if ($('#category-field')) $('#category-field').hidden=false;
+    if ($('#tx-form')?.elements.category) $('#tx-form').elements.category.required=true;
     if ($('#use-benefit')) $('#use-benefit').checked=false;
     if ($('#benefit-area-field')) $('#benefit-area-field').hidden=true;
     if ($('#tx-form')?.elements.area) $('#tx-form').elements.area.disabled=false;
@@ -940,6 +943,8 @@ document.addEventListener('change',(event) => {
   if (id==='credit-card') {
     if(event.target.checked&&$('#use-benefit')) { $('#use-benefit').checked=false; $('#benefit-area-field').hidden=true; $('#tx-form').elements.area.disabled=false; }
     $('#installment-fields').hidden=!event.target.checked;
+    $('#category-field').hidden=event.target.checked;
+    $('#tx-form').elements.category.required=!event.target.checked;
     const selector=$('#tx-form').elements.cardId;
     if(selector) selector.required=event.target.checked;
   }
@@ -1042,10 +1047,10 @@ document.addEventListener('submit',async (event) => {
       transaction.installments=transaction.creditCard?Number(values.get('installments')):1;
       transaction.cardId=transaction.creditCard?String(values.get('cardId')||''):'';
       transaction.name = transaction.name.trim();
-      transaction.category = transaction.category.trim();
+      transaction.category = transaction.creditCard?transaction.name:String(transaction.category||'').trim();
       transaction.area = transaction.useBenefit?String(values.get('benefitArea')||''):(values.get('area')||'Conta principal');
       if (transaction.kind === 'salary') transaction.kind = 'income';
-      if (!transaction.name || !transaction.category) throw new Error('Informe a descrição e a categoria.');
+      if (!transaction.name || (!transaction.creditCard&&!transaction.category)) throw new Error('Informe a descrição e a categoria.');
       if (transaction.kind==='expense') {
         const selectedArea=transaction.useBenefit?benefitAreas().find((area)=>area.name===transaction.area):null;
         const previous=all('movimento').find((entry)=>entry.id===form.dataset.id);
@@ -1057,8 +1062,11 @@ document.addEventListener('submit',async (event) => {
           const previous=all('movimento').find((entry)=>entry.id===form.dataset.id);
           const card=all('cartao').find((entry)=>entry.id===transaction.cardId&&(entry.active!==false||previous?.cardId===entry.id));
           if(!card) throw new Error('Selecione um cartão ativo.');
-          const committed=cardUsage(card.id,form.dataset.id);
-          if(committed+transaction.amount>card.limit) throw new Error(`A compra ultrapassa o limite disponível. Restam ${brl.format(Math.max(0,card.limit-committed))}.`);
+          for(const installment of cardInstallments({...transaction,id:form.dataset.id||'novo-lancamento'})) {
+            const month=monthOf(installment.date);
+            const committed=cardMonthUsage(card.id,month,form.dataset.id);
+            if(committed+installment.amount>card.limit) throw new Error(`A parcela de ${fmtMonth(month)} ultrapassa o limite mensal. Disponível nesse mês: ${brl.format(Math.max(0,card.limit-committed))}.`);
+          }
         }
       }
       const id=savedSalary?'salario-'+monthOf(transaction.date):(form.dataset.id || uid());
