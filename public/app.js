@@ -169,6 +169,7 @@ const balanceAtMonthWithoutBenefits = (month) => {
     +allTransactions().filter((item)=>item.date<monthEnd(month)&&fixedAreaNames.has(areaOf(item)))
       .reduce((total,item)=>total+(item.kind==='income'?1:-1)*item.amount,0));
 };
+const fixedAreaNamesForForecast = () => new Set(all('area').filter((item)=>!item.benefit).map((item)=>item.name));
 const totalBalance = () => {
   const opening=all('area').reduce((total,item)=>total+item.balance,0);
   return round(opening+transactionsThrough(today).reduce((total,item)=>total+(item.kind==='income'?1:-1)*item.amount,0));
@@ -617,17 +618,25 @@ function reportPage() {
   const closingTotal=round(monthlyByArea.reduce((total,row)=>total+row[2],0));
   const monthlyChange=round(closingTotal-openingTotal);
   const benefitNames=new Set(benefitAreas().map((area)=>area.name));
+  const fixedAreaNames=fixedAreaNamesForForecast();
   const salaryConfig=all('salario')[0];
+  const netSalary=salaryConfig?salary({...salaryConfig,benefits:salaryConfig.benefits||[]}).net:0;
+  let projectedSalaryTotal=0,projectedBenefitsTotal=0;
   const forecasts=Array.from({length:state.projectionMonths},(_,index)=>{
     const month=shiftMonth(state.month,index+1);
     const items=monthTransactions(month);
     const income=amountBy(items,'income');
     const recordedBenefits=items.filter((item)=>item.kind==='income'&&benefitNames.has(areaOf(item)));
     const benefitsReceived=recordedBenefits.length?sum(recordedBenefits):(salaryConfig?.benefits||[]).filter((item)=>item.benefit).reduce((total,item)=>total+benefitAmountForMonth(item,month),0);
+    const salaryRecorded=items.some((item)=>item.kind==='income'&&item.category==='Salário'&&fixedAreaNames.has(areaOf(item)));
+    const salaryForecast=salaryConfig&&!salaryRecorded?netSalary:0;
+    const benefitsForecast=recordedBenefits.length?0:benefitsReceived;
+    projectedSalaryTotal+=salaryForecast;
+    projectedBenefitsTotal+=benefitsForecast;
     const expenses=amountBy(items,'expense');
     const installments=sum(items.filter((item)=>item.kind==='expense'&&item.isInstallment));
     const investmentContributions=sum(items.filter((item)=>item.kind==='expense'&&(item.source==='investment-contribution'||item.investmentId)));
-    return {month,installments,investmentContributions,otherExpenses:round(expenses-installments-investmentContributions),benefitsReceived,monthlyBalance:round(income-expenses),fixedClosing:balanceAtMonthWithoutBenefits(month),closing:balanceAtMonth(month)};
+    return {month,installments,investmentContributions,otherExpenses:round(expenses-installments-investmentContributions),benefitsReceived,monthlyBalance:round(income+salaryForecast+benefitsForecast-expenses),fixedClosing:round(balanceAtMonthWithoutBenefits(month)+projectedSalaryTotal),closing:round(balanceAtMonth(month)+projectedSalaryTotal+projectedBenefitsTotal)};
   });
   const list = [...new Set([...base,...prior].filter((x) => x.kind==='expense').map((x) => x.category))]
     .sort((a,b) => costs(base,b)+costs(prior,b)-costs(base,a)-costs(prior,a));
@@ -655,7 +664,7 @@ function reportPage() {
       <div class="table-wrap report-table"><table><thead><tr><th>Mês</th><th>Parcelas no cartão</th><th>Aportes de investimento</th><th>Outras despesas</th><th>Saldo benefícios</th><th>Saldo do mês</th><th>Saldo fixo</th><th>Saldo acumulado</th></tr></thead><tbody>
       ${forecasts.map((item)=>`<tr><td class="nowrap" style="text-transform:capitalize">${fmtMonth(item.month)}</td><td class="nowrap">${expenseMoney(item.installments)}</td><td class="nowrap">${expenseMoney(item.investmentContributions)}</td><td class="nowrap">${expenseMoney(item.otherExpenses)}</td><td class="nowrap">${brl.format(item.benefitsReceived)}</td><td class="nowrap ${item.monthlyBalance<0?'negative':'positive'}">${brl.format(item.monthlyBalance)}</td><td class="nowrap ${item.fixedClosing<0?'negative':''}">${brl.format(item.fixedClosing)}</td><td class="nowrap ${item.closing<0?'negative':'positive'}">${brl.format(item.closing)}</td></tr>`).join('')}
       </tbody></table></div>
-      <p class="help">Saldo fixo considera salários, outras receitas e despesas fora dos benefícios. Saldo benefícios soma os benefícios recebidos no mês. A projeção atualiza com os lançamentos cadastrados.</p>
+      <p class="help">Saldo fixo parte dos saldos atuais, soma o salário salvo e outras receitas fora dos benefícios e desconta as despesas nessas áreas. Saldo benefícios soma os benefícios recebidos no mês.</p>
     </section>
     <div class="split">
       <section class="card panel">${panelHead('Despesas por categoria','Comparativo entre os períodos selecionados.')}${list.length ? reportTable(list.map((name) => [name,costs(base,name),costs(prior,name)]),true) : empty('Nenhuma despesa nos meses selecionados.')}</section>
