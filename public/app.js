@@ -42,7 +42,7 @@ const areas = ['Conta principal','Dinheiro','Reserva','Investimentos'];
 const symbols = {Alimentação:'restaurant',Casa:'home',Educação:'school',Lazer:'movie',Premiação:'redeem',Salário:'payments',Saúde:'favorite',Transporte:'directions_bus',Vestuário:'checkroom'};
 const state = {
   page:'inicio', owner:null, records:[], demo:false, month:currentMonth, calMonth:currentMonth, day:today,
-  compare:shiftMonth(currentMonth, -1), filter:'all', invest:null, fault:'', authMode:'entrar',
+  compare:shiftMonth(currentMonth, -1), projectionMonths:12, filter:'all', invest:null, fault:'', authMode:'entrar',
 };
 const STORAGE_KEY = 'bolso-local-v1';
 const readLocal = () => {
@@ -61,10 +61,26 @@ function updateThemeButton() {
 }
 const uid = () => crypto.randomUUID();
 const all = (type) => state.records.filter((item) => item.type === type);
-const monthTransactions = (month) => all('movimento').filter((item) => monthOf(item.date) === month);
+const monthTransactions = (month) => allTransactions().filter((item) => monthOf(item.date) === month);
 const newest = (list) => [...list].sort((a,b) => b.date.localeCompare(a.date));
 const amountBy = (list, kind) => sum(list.filter((item) => item.kind === kind));
 const areaOf = (item) => item.area || 'Conta principal';
+function installmentDate(date, offset) {
+  const month=shiftMonth(monthOf(date),offset);
+  const lastDay=new Date(parseDate(shiftMonth(month,1)+'-01').getTime()-86400000).getUTCDate();
+  return month+'-'+String(Math.min(Number(date.slice(8,10)),lastDay)).padStart(2,'0');
+}
+function cardInstallments(item) {
+  if (!item.creditCard) return [item];
+  const count=Math.min(600,Math.max(1,Math.floor(Number(item.installments)||1)));
+  const part=round(item.amount/count);
+  return Array.from({length:count},(_,index)=>({
+    ...item,id:item.id,name:`${item.name} (${index+1}/${count})`,date:installmentDate(item.date,index),
+    amount:index===count-1?round(item.amount-part*(count-1)):part,isInstallment:true,installmentIndex:index+1,installmentCount:count,
+  }));
+}
+const allTransactions = () => all('movimento').flatMap(cardInstallments);
+const transactionsThrough = (date) => allTransactions().filter((item)=>item.date<=date);
 const benefitKey = (name) => name.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
 const benefitAreas = () => all('area').filter((item)=>item.benefit===true);
 function ensureBenefitAreas(config) {
@@ -109,13 +125,15 @@ const persistRecords = () => {
 };
 const monthEnd = (month) => shiftMonth(month,1)+'-01';
 const balanceAt = (area, month) => round((all('area').find((item)=>item.name===area)?.balance || 0)
-  + all('movimento').filter((item)=>areaOf(item)===area && item.date<monthEnd(month)).reduce((total,item)=>total+(item.kind==='income'?1:-1)*item.amount,0));
+  + allTransactions().filter((item)=>areaOf(item)===area && item.date<monthEnd(month)).reduce((total,item)=>total+(item.kind==='income'?1:-1)*item.amount,0));
+const balanceAtMonth = (month) => round(all('area').reduce((total,item)=>total+item.balance,0)
+  + allTransactions().filter((item)=>item.date<monthEnd(month)).reduce((total,item)=>total+(item.kind==='income'?1:-1)*item.amount,0));
 const totalBalance = () => {
   const opening=all('area').reduce((total,item)=>total+item.balance,0);
-  return round(opening+all('movimento').reduce((total,item)=>total+(item.kind==='income'?1:-1)*item.amount,0));
+  return round(opening+transactionsThrough(today).reduce((total,item)=>total+(item.kind==='income'?1:-1)*item.amount,0));
 };
 const balanceByArea = (area) => round((all('area').find((item)=>item.name===area)?.balance || 0)
-  + all('movimento').filter((item)=>areaOf(item)===area).reduce((total,item)=>total+(item.kind==='income'?1:-1)*item.amount,0));
+  + transactionsThrough(today).filter((item)=>areaOf(item)===area).reduce((total,item)=>total+(item.kind==='income'?1:-1)*item.amount,0));
 const empty = (text) => `<div class="empty">${text}</div>`;
 const btn = (label, action, glyph, style='secondary') =>
   `<button type="button" class="btn ${style}" data-action="${action}">${glyph ? icon(glyph) : ''}${label}</button>`;
@@ -229,7 +247,7 @@ function calendar() {
 }
 function dayDetails(compactView=false) {
   const date = state.day;
-  const allDay = all('movimento').filter((entry) => entry.date === date);
+  const allDay = monthTransactions(monthOf(date)).filter((entry) => entry.date === date);
   const expenses = allDay.filter((item) => item.kind === 'expense');
   if (compactView) return `<div class="day-summary"><span><strong>${humanDate(date)}</strong> · ${expenses.length} ${expenses.length === 1 ? 'gasto' : 'gastos'}</span><strong>${brl.format(sum(expenses))}</strong></div>
     ${expenses.length ? `<p class="help">${expenses.slice(0,3).map((item) => escape(item.name)+' · '+brl.format(item.amount)).join('<br>')}${expenses.length > 3 ? '<br>Veja todos no calendário.' : ''}</p>` : ''}`;
@@ -240,7 +258,7 @@ function dayDetails(compactView=false) {
 function transactionTable(list, actions=false) {
   if (!list.length) return empty('Nenhum lançamento neste período.');
   return `<div class="table-wrap"><table><thead><tr><th>Descrição</th><th>Data</th><th>Valor</th>${actions ? '<th>Ações</th>' : ''}</tr></thead><tbody>${list.map((item) => `<tr>
-    <td><div class="tx"><span class="tile-icon ${item.kind === 'income' ? 'green' : ''}">${icon(symbols[item.category] || 'receipt_long')}</span><span><strong>${escape(item.name)}</strong><br><span class="muted small">${escape(item.category)} · ${escape(areaOf(item))}</span></span></div></td>
+    <td><div class="tx"><span class="tile-icon ${item.kind === 'income' ? 'green' : ''}">${icon(symbols[item.category] || 'receipt_long')}</span><span><strong>${escape(item.name)}</strong><br><span class="muted small">${escape(item.category)} · ${escape(areaOf(item))}${item.isInstallment?` · Cartão, parcela ${item.installmentIndex}/${item.installmentCount}`:''}</span></span></div></td>
     <td class="nowrap">${item.date.slice(8,10)}/${item.date.slice(5,7)}</td><td class="nowrap ${item.kind==='income' ? 'positive' : 'negative'}">${item.kind==='income' ? '+' : '−'} ${brl.format(item.amount)}</td>
     ${actions ? `<td><div class="controls nowrap" style="justify-content:end;flex-wrap:nowrap">${iconBtn('edit','Editar lançamento','edit-tx',`data-id="${item.id}"`)}${iconBtn('delete','Excluir lançamento','delete-tx',`data-id="${item.id}"`,'danger')}</div></td>` : ''}
   </tr>`).join('')}</tbody></table></div>`;
@@ -508,6 +526,14 @@ function reportPage() {
   const openingTotal=round(monthlyByArea.reduce((total,row)=>total+row[1],0));
   const closingTotal=round(monthlyByArea.reduce((total,row)=>total+row[2],0));
   const monthlyChange=round(closingTotal-openingTotal);
+  const forecasts=Array.from({length:state.projectionMonths},(_,index)=>{
+    const month=shiftMonth(state.month,index+1);
+    const items=monthTransactions(month);
+    const income=amountBy(items,'income');
+    const expenses=amountBy(items,'expense');
+    const installments=sum(items.filter((item)=>item.kind==='expense'&&item.isInstallment));
+    return {month,installments,otherExpenses:round(expenses-installments),income,monthlyBalance:round(income-expenses),closing:balanceAtMonth(month)};
+  });
   const list = [...new Set([...base,...prior].filter((x) => x.kind==='expense').map((x) => x.category))]
     .sort((a,b) => costs(base,b)+costs(prior,b)-costs(base,a)-costs(prior,a));
   const variation = (main,other) => {
@@ -528,6 +554,13 @@ function reportPage() {
       ${monthlyByArea.map(([name,opening,closing,change])=>`<tr><td><strong>${escape(name)}</strong></td><td>${brl.format(opening)}</td><td>${brl.format(closing)}</td><td class="${change<0?'negative':'positive'}">${brl.format(change)}</td></tr>`).join('')}
       <tr><td><strong>Total</strong></td><td>${brl.format(openingTotal)}</td><td>${brl.format(closingTotal)}</td><td>${brl.format(monthlyChange)}</td></tr>
       </tbody></table></div>
+    </section>
+    <section class="card panel">${panelHead('Projeção dos próximos meses','Compras parceladas entram na fatura do mês indicado e reduzem o saldo previsto.')}
+      <div class="controls projection-controls">${field('Meses para projetar',`<select id="projection-months">${[3,6,12,24,60].map((months)=>`<option value="${months}" ${state.projectionMonths===months?'selected':''}>${months} meses</option>`).join('')}</select>`)}</div>
+      <div class="table-wrap"><table><thead><tr><th>Mês</th><th>Parcelas no cartão</th><th>Outras despesas</th><th>Receitas registradas</th><th>Saldo do mês</th><th>Saldo acumulado</th></tr></thead><tbody>
+      ${forecasts.map((item)=>`<tr><td class="nowrap" style="text-transform:capitalize">${fmtMonth(item.month)}</td><td class="nowrap">${brl.format(item.installments)}</td><td class="nowrap">${brl.format(item.otherExpenses)}</td><td class="nowrap">${brl.format(item.income)}</td><td class="nowrap ${item.monthlyBalance<0?'negative':'positive'}">${brl.format(item.monthlyBalance)}</td><td class="nowrap ${item.closing<0?'negative':'positive'}">${brl.format(item.closing)}</td></tr>`).join('')}
+      </tbody></table></div>
+      <p class="help">A projeção considera as movimentações e parcelas cadastradas. Inclua rendas e despesas futuras para estimar o saldo com mais precisão.</p>
     </section>
     <div class="split">
       <section class="card panel">${panelHead('Despesas por categoria','Comparativo entre os períodos selecionados.')}${list.length ? reportTable(list.map((name) => [name,costs(base,name),costs(prior,name)])) : empty('Nenhuma despesa nos meses selecionados.')}</section>
@@ -638,7 +671,7 @@ function showDialog(markup) {
 }
 function transactionDialog(item = {}) {
   if (!localAccount && !state.demo) { toast('Crie uma conta local ou abra a demonstração.'); return; }
-  const { id='', name='', amount, date=state.month===currentMonth?today:state.month+'-01', category='Alimentação', kind='expense', area:chosenArea='Conta principal' } = item;
+  const { id='', name='', amount, date=state.month===currentMonth?today:state.month+'-01', category='Alimentação', kind='expense', area:chosenArea='Conta principal', creditCard=false, installments=1 } = item;
   const salaryConfig = all('salario')[0];
   const salaryResultSaved = salaryConfig ? salary(salaryConfig) : null;
   const extraCategories = [...new Set([...categories, ...all('movimento').map((entry) => entry.category), category])];
@@ -649,6 +682,11 @@ function transactionDialog(item = {}) {
       ${field('Tipo',`<select name="kind"><option value="expense" ${kind==='expense'?'selected':''}>Despesa</option><option value="income" ${kind==='income'?'selected':''}>Receita</option>${salaryConfig?'<option value="salary">Usar salário salvo</option>':''}</select>`)}
       ${field('Valor (R$)',moneyInput('amount',amount,.01))}
       ${field('Data',`<input type="date" name="date" min="1900-01-01" max="2199-12-31" value="${date}" required>`)}
+      <label class="check full"><input type="checkbox" id="credit-card" name="creditCard" ${creditCard?'checked':''}> Despesa no cartão de crédito</label>
+      <div id="installment-fields" class="full installment-fields" ${creditCard?'':'hidden'}>
+        ${field('Dividir em quantas parcelas?',`<input type="number" name="installments" min="1" max="600" step="1" value="${installments}" required>`)}
+        <p class="help">A data acima será a primeira parcela. As demais entram nos meses seguintes; a última ajusta eventuais centavos.</p>
+      </div>
       ${field('Categoria',`<input name="category" list="category-list" maxlength="50" required value="${escape(category)}"><datalist id="category-list">${options(extraCategories,'')}</datalist>`)}
       ${field('Conta / área',`<select name="area"><optgroup label="Contas e áreas">${all('area').filter((entry)=>!entry.benefit).map((entry)=>`<option value="${escape(entry.name)}" ${entry.name===chosenArea?'selected':''}>${escape(entry.name)} · saldo ${brl.format(balanceByArea(entry.name))}</option>`).join('')}</optgroup>
         ${benefitAreas().length?`<optgroup label="Benefícios">${benefitAreas().map((entry)=>`<option value="${escape(entry.name)}" ${entry.name===chosenArea?'selected':''}>${escape(entry.name)} · saldo ${brl.format(balanceByArea(entry.name))}</option>`).join('')}</optgroup>`:''}</select>`)}
@@ -815,6 +853,11 @@ document.addEventListener('change',(event) => {
   } else if (event.target.name === 'kind') {
     $('#saved-salary-detail').textContent='';
   }
+  if (event.target.name==='kind' && value!=='expense') {
+    $('#credit-card').checked=false;
+    $('#installment-fields').hidden=true;
+  }
+  if (id==='credit-card') $('#installment-fields').hidden=!event.target.checked;
   if (id === 'employment') {
     const payroll = $('[name="payroll"]');
     const isClt = value === 'clt';
@@ -827,6 +870,11 @@ document.addEventListener('change',(event) => {
   if ((id==='month'||id==='compare') && (value<'1900-01'||value>'2199-12')) return;
   if (id === 'month') { setMonth(value); render(); $('#month')?.focus(); }
   if (id === 'compare') { state.compare=value; render(); $('#compare')?.focus(); }
+  if (id === 'projection-months') {
+    const months=Number(value);
+    if (![3,6,12,24,60].includes(months)) return;
+    state.projectionMonths=months; render(); $('#projection-months')?.focus();
+  }
   if (id === 'filter-kind') { state.filter=value; render(); $('#filter-kind')?.focus(); }
 });
 document.addEventListener('input',(event) => {
@@ -899,6 +947,8 @@ document.addEventListener('submit',async (event) => {
       const transaction = Object.fromEntries(values.entries());
       const savedSalary=transaction.kind==='salary';
       transaction.amount = Number(transaction.amount);
+      transaction.creditCard=form.elements.creditCard.checked && transaction.kind==='expense';
+      transaction.installments=transaction.creditCard?Number(values.get('installments')):1;
       transaction.name = transaction.name.trim();
       transaction.category = transaction.category.trim();
       transaction.area = transaction.area || 'Conta principal';
@@ -907,8 +957,10 @@ document.addEventListener('submit',async (event) => {
       if (transaction.kind==='expense') {
         const selectedArea=benefitAreas().find((area)=>area.name===transaction.area);
         const previous=all('movimento').find((entry)=>entry.id===form.dataset.id);
-        const available=selectedArea?balanceByArea(selectedArea.name)+(previous&&previous.kind==='expense'&&areaOf(previous)===selectedArea.name?previous.amount:0):0;
-        if (selectedArea&&transaction.amount>available) throw new Error(`Saldo insuficiente. Disponível neste benefício: ${brl.format(available)}.`);
+        const previouslyCharged=previous&&previous.kind==='expense'&&areaOf(previous)===selectedArea?.name?sum(transactionsThrough(today).filter((entry)=>entry.id===previous.id)):0;
+        const available=selectedArea?balanceByArea(selectedArea.name)+previouslyCharged:0;
+        const firstCharge=transaction.creditCard?round(transaction.amount/transaction.installments):transaction.amount;
+        if (selectedArea&&firstCharge>available) throw new Error(`Saldo insuficiente. Disponível neste benefício: ${brl.format(available)}.`);
       }
       const id=savedSalary?'salario-'+monthOf(transaction.date):(form.dataset.id || uid());
       await save('movimento',id,transaction);
