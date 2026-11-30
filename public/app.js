@@ -367,7 +367,7 @@ function overview() {
           <div class="chart-wrap"><canvas class="chart" id="flow" role="img" tabindex="0" aria-label="Receitas e despesas acumuladas no mês. Passe o cursor ou use as setas para explorar cada dia."></canvas><div class="chart-tooltip" id="flow-tooltip" role="status" aria-live="polite" hidden></div></div>
         </section>
         <section class="card panel">${panelHead('Calendário de gastos','Selecione um dia para ver os detalhes','<a class="text-btn" href="#calendario">Ver calendário</a>')}
-          ${calendar()}${dayDetails(true)}
+          ${calendar()}<div id="overview-day-details">${dayDetails(true)}</div>
         </section>
       </div>
       <section class="card panel">${panelHead('Lançamentos recentes', 'Movimentações do mês selecionado','<a class="text-btn" href="#movimentos">Ver lançamentos</a>')}
@@ -635,7 +635,7 @@ function reportPage() {
     const delta = round(main-other);
     return `<span class="${delta===0?'muted':''}">${delta>0?'+':''}${brl.format(delta)}</span>${other>0 ? `<span class="muted small"> · ${new Intl.NumberFormat('pt-BR',{style:'percent',maximumFractionDigits:1,signDisplay:'exceptZero'}).format(delta/other)}</span>` : ''}`;
   };
-  const reportTable = (pairs,expenseRows=false) => `<div class="table-wrap"><table><thead><tr><th>Indicador</th><th style="text-transform:capitalize">${fmtMonth(state.month)}</th><th style="text-transform:capitalize">${fmtMonth(state.compare)}</th><th>Diferença</th></tr></thead><tbody>
+  const reportTable = (pairs,expenseRows=false) => `<div class="table-wrap report-table"><table><thead><tr><th>Indicador</th><th style="text-transform:capitalize">${fmtMonth(state.month)}</th><th style="text-transform:capitalize">${fmtMonth(state.compare)}</th><th>Diferença</th></tr></thead><tbody>
     ${pairs.map(([label,left,right]) => { const expense=expenseRows||label==='Despesas'; return `<tr><td><strong>${escape(label)}</strong></td><td class="nowrap">${expense?expenseMoney(left):brl.format(left)}</td><td class="nowrap">${expense?expenseMoney(right):brl.format(right)}</td><td class="nowrap">${variation(left,right)}</td></tr>`; }).join('')}</tbody></table></div>`;
   const max = Math.max(1, ...list.map((name) => costs(base,name)));
   return head('Relatórios','Compare dois meses e veja quais categorias mais pesaram no orçamento.')+
@@ -645,14 +645,14 @@ function reportPage() {
       ${reportTable(metrics)}
     </section>
     <section class="card panel">${panelHead('Balanço do mês','Saldo ao final do período e variação em cada área.')}
-      <div class="table-wrap"><table><thead><tr><th>Área</th><th>Saldo anterior</th><th>Saldo final</th><th>Variação no mês</th></tr></thead><tbody>
+      <div class="table-wrap report-table"><table><thead><tr><th>Área</th><th>Saldo anterior</th><th>Saldo final</th><th>Variação no mês</th></tr></thead><tbody>
       ${monthlyByArea.map(([name,opening,closing,change])=>`<tr><td><strong>${escape(name)}</strong></td><td>${brl.format(opening)}</td><td>${brl.format(closing)}</td><td class="${change<0?'negative':'positive'}">${brl.format(change)}</td></tr>`).join('')}
       <tr><td><strong>Total</strong></td><td>${brl.format(openingTotal)}</td><td>${brl.format(closingTotal)}</td><td>${brl.format(monthlyChange)}</td></tr>
       </tbody></table></div>
     </section>
     <section class="card panel">${panelHead('Projeção dos próximos meses','Compras parceladas e aportes mensais reduzem o saldo previsto nos meses correspondentes.')}
       <div class="controls projection-controls">${field('Meses para projetar',`<select id="projection-months">${[3,6,12,24,60].map((months)=>`<option value="${months}" ${state.projectionMonths===months?'selected':''}>${months} meses</option>`).join('')}</select>`)}</div>
-      <div class="table-wrap"><table><thead><tr><th>Mês</th><th>Parcelas no cartão</th><th>Aportes de investimento</th><th>Outras despesas</th><th>Saldo benefícios</th><th>Saldo do mês</th><th>Saldo fixo</th><th>Saldo acumulado</th></tr></thead><tbody>
+      <div class="table-wrap report-table"><table><thead><tr><th>Mês</th><th>Parcelas no cartão</th><th>Aportes de investimento</th><th>Outras despesas</th><th>Saldo benefícios</th><th>Saldo do mês</th><th>Saldo fixo</th><th>Saldo acumulado</th></tr></thead><tbody>
       ${forecasts.map((item)=>`<tr><td class="nowrap" style="text-transform:capitalize">${fmtMonth(item.month)}</td><td class="nowrap">${expenseMoney(item.installments)}</td><td class="nowrap">${expenseMoney(item.investmentContributions)}</td><td class="nowrap">${expenseMoney(item.otherExpenses)}</td><td class="nowrap">${brl.format(item.benefitsReceived)}</td><td class="nowrap ${item.monthlyBalance<0?'negative':'positive'}">${brl.format(item.monthlyBalance)}</td><td class="nowrap ${item.fixedClosing<0?'negative':''}">${brl.format(item.fixedClosing)}</td><td class="nowrap ${item.closing<0?'negative':'positive'}">${brl.format(item.closing)}</td></tr>`).join('')}
       </tbody></table></div>
       <p class="help">Saldo fixo considera salários, outras receitas e despesas fora dos benefícios. Saldo benefícios soma os benefícios recebidos no mês. A projeção atualiza com os lançamentos cadastrados.</p>
@@ -928,7 +928,15 @@ const handlers = {
   'previous-month': () => calendarOffset(-1),
   'next-month': () => calendarOffset(1),
   today: () => { setMonth(currentMonth); render(); },
-  'select-day': (node) => { state.day=node.dataset.date; render(); $('[data-date="'+state.day+'"]')?.focus(); },
+  'select-day': (node) => {
+    state.day=node.dataset.date;
+    state.calMonth=monthOf(state.day);
+    if(state.page==='inicio') {
+      document.querySelectorAll('.calendar-grid .day').forEach((day)=>{const selected=day.dataset.date===state.day;day.classList.toggle('sel',selected);day.setAttribute('aria-pressed',String(selected));});
+      $('#overview-day-details').innerHTML=dayDetails(true);
+    } else render();
+    $('[data-date="'+state.day+'"]')?.focus();
+  },
   demo: () => toggleDemo(true),
   live: () => toggleDemo(false),
   'auth-mode': () => {
@@ -971,6 +979,13 @@ $('#theme-toggle').addEventListener('click',handlers.theme);
 document.addEventListener('click',(event) => {
   const node = event.target.closest('[data-action]');
   if (node) handlers[node.dataset.action]?.(node);
+});
+document.addEventListener('dblclick',(event) => {
+  const day=event.target.closest('.day[data-action="select-day"]');
+  if(!day||state.page!=='inicio') return;
+  state.day=day.dataset.date;
+  state.calMonth=monthOf(state.day);
+  location.hash='#calendario';
 });
 $('#menu').addEventListener('click',() => {
   const open = $('.sidebar').classList.toggle('open');

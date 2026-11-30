@@ -88,6 +88,7 @@ select { appearance:none; background-image:linear-gradient(45deg,transparent 50%
 .calendar-edit { min-height:32px; padding:0 9px; font-size:.82rem }
 .detail-head { font-size:.95rem; margin-bottom:8px }
 .table-wrap { overflow-x:auto } table { width:100%; border-collapse:collapse; text-align:left; font-size:.9rem }
+.report-table th:not(:first-child),.report-table td:not(:first-child) { text-align:center }
 td,th { border-bottom:1px solid var(--line); padding:11px 7px } th { color:var(--sub); font-weight:700; font-size:.78rem } td:last-child,th:last-child { text-align:right } tbody tr:last-child td { border-bottom:0 }
 .tx { display:flex; align-items:center; gap:9px; min-width:125px }.tx .tile-icon { width:32px; height:32px; border-radius:8px }.tx .symbol { font-size:17px }.tx strong { overflow-wrap:anywhere }
 .positive { color:var(--positive) }.negative { color:var(--negative) }
