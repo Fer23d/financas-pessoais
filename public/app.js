@@ -624,6 +624,7 @@ document.addEventListener('change',(event) => {
     payroll.disabled = !isClt;
     payroll.checked = isClt;
     salaryResult();
+    return;
   }
   if ((id==='month'||id==='compare') && !/^\d{4}-\d{2}$/.test(value)) return;
   if ((id==='month'||id==='compare') && (value<'1900-01'||value>'2199-12')) return;
