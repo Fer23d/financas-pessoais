@@ -1,0 +1,657 @@
+
+import { sum, salary, projection, round } from './money.js';
+
+const $ = (selector, element = document) => element.querySelector(selector);
+const main = $('#content');
+const dialog = $('#dialog');
+dialog.className = 'dialog';
+const brl = new Intl.NumberFormat('pt-BR', {style:'currency', currency:'BRL'});
+const monthName = new Intl.DateTimeFormat('pt-BR', {month:'long', year:'numeric', timeZone:'UTC'});
+const monthShort = new Intl.DateTimeFormat('pt-BR', {month:'short', timeZone:'UTC'});
+const longDate = new Intl.DateTimeFormat('pt-BR', {day:'numeric', month:'long', timeZone:'UTC'});
+const compact = new Intl.NumberFormat('pt-BR', {notation:'compact', maximumFractionDigits:1});
+const brDate = new Intl.DateTimeFormat('sv-SE', {timeZone:'America/Sao_Paulo'});
+const today = brDate.format(new Date());
+const parseDate = (date) => new Date(date + 'T12:00:00Z');
+const monthOf = (date) => date.slice(0, 7);
+const currentMonth = monthOf(today);
+const shiftMonth = (month, by) => {
+  const date = parseDate(month + '-01');
+  date.setUTCMonth(date.getUTCMonth() + by);
+  return date.toISOString().slice(0, 7);
+};
+const fmtMonth = (month) => monthName.format(parseDate(month + '-01'));
+const humanDate = (date) => longDate.format(parseDate(date));
+const dayStamp = (month, day) => month + '-' + String(day).padStart(2, '0');
+const escape = (value = '') => String(value).replace(/[&<>"']/g, (char) =>
+  ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+const icon = (id) => '<span class="symbol" aria-hidden="true">' + id + '</span>';
+const options = (items, active) => items.map((item) =>
+  `<option ${item === active ? 'selected' : ''}>${escape(item)}</option>`).join('');
+const sections = {
+  inicio: ['Visão geral', 'space_dashboard'],
+  movimentos: ['Lançamentos', 'receipt_long'],
+  calendario: ['Calendário', 'calendar_month'],
+  salario: ['Salário e benefícios', 'account_balance_wallet'],
+  investimentos: ['Investimentos', 'show_chart'],
+  relatorios: ['Relatórios', 'bar_chart'],
+};
+const categories = ['Alimentação','Casa','Educação','Lazer','Outros','Premiação','Renda extra','Salário','Saúde','Transporte','Vestuário'];
+const products = ['CLIC','CDI','Tesouro Direto','CDB','Porquinho','Ações'];
+const symbols = {Alimentação:'restaurant',Casa:'home',Educação:'school',Lazer:'movie',Premiação:'redeem',Salário:'payments',Saúde:'favorite',Transporte:'directions_bus',Vestuário:'checkroom'};
+const state = {
+  page:'inicio', owner:null, records:[], demo:false, month:currentMonth, calMonth:currentMonth, day:today,
+  compare:shiftMonth(currentMonth, -1), filter:'all', invest:null, fault:'', authMode:'entrar',
+};
+const uid = () => crypto.randomUUID();
+const all = (type) => state.records.filter((item) => item.type === type);
+const monthTransactions = (month) => all('movimento').filter((item) => monthOf(item.date) === month);
+const newest = (list) => [...list].sort((a,b) => b.date.localeCompare(a.date));
+const amountBy = (list, kind) => sum(list.filter((item) => item.kind === kind));
+const empty = (text) => `<div class="empty">${text}</div>`;
+const btn = (label, action, glyph, style='secondary') =>
+  `<button type="button" class="btn ${style}" data-action="${action}">${glyph ? icon(glyph) : ''}${label}</button>`;
+const iconBtn = (glyph, label, action, data='', cls='') =>
+  `<button type="button" class="icon-btn ${cls}" aria-label="${label}" title="${label}" data-action="${action}" ${data}>${icon(glyph)}</button>`;
+const head = (title, subtitle, actions='') =>
+  `<div class="page-head"><div><h1>${title}</h1><p class="subtitle">${subtitle}</p></div>${actions}</div>`;
+const panelHead = (title, subtitle, actions='') =>
+  `<div class="panel-head"><div><h2>${title}</h2>${subtitle ? `<p class="muted small">${subtitle}</p>` : ''}</div>${actions}</div>`;
+const field = (title, body, cls='') => `<label class="field ${cls}">${title}${body}</label>`;
+const moneyInput = (name, value, min=0, max=100000000) =>
+  `<input type="number" name="${name}" min="${min}" max="${max}" step="0.01" value="${value ?? ''}" required>`;
+
+function sampleData() {
+  const list = [
+    [1,'Salário mensal',4200,'Salário','income'], [2,'Aluguel',980,'Casa'], [3,'Supermercado',238.40,'Alimentação'],
+    [5,'Passe de transporte',125,'Transporte'],[7,'Cinema',58,'Lazer'],[9,'Farmácia',72.90,'Saúde'],
+    [11,'Cafeteria',32,'Alimentação'],[13,'Internet',99.90,'Casa'],[15,'Projeto extra',680,'Renda extra','income'],
+    [16,'Feira da semana',96.50,'Alimentação'],[18,'Aplicativo de corrida',47.60,'Transporte'],
+    [20,'Curso online',89,'Educação'],[21,'Restaurante',113.80,'Alimentação'],[24,'Supermercado',184.20,'Alimentação'],
+    [26,'Livro',67,'Educação'],[28,'Assinatura de streaming',39.90,'Lazer'],[28,'Padaria',21.50,'Alimentação'],
+  ];
+  return [currentMonth, shiftMonth(currentMonth,-1)].flatMap((month,index) => list.map(([day,name,amount,category,kind='expense'],i) =>
+    ({type:'movimento',id:'sample-'+index+'-'+i,date:dayStamp(month,day),name,amount:round(amount * (index ? (kind === 'expense' ? .88 : .93) : 1)), category,kind})));
+}
+let samples = sampleData();
+let accountRecords = [];
+let dismiss;
+function toast(message) {
+  $('#toast').textContent = message;
+  clearTimeout(dismiss);
+  dismiss = setTimeout(() => { $('#toast').textContent = ''; }, 3800);
+}
+
+async function api(path, init) {
+  const response = await fetch(path, { ...init, headers:{ 'content-type':'application/json' }, cache:'no-store' });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || 'Não foi possível concluir. Tente novamente.');
+  return data;
+}
+async function save(type, id, data) {
+  if (!state.demo && !state.owner) throw new Error('Entre para salvar na sua conta.');
+  const record = state.demo ? {...data,type,id} : await api('/api/'+type+'/'+id, {method:'PUT',body:JSON.stringify(data)});
+  state.records = [...state.records.filter((item) => item.type !== type || item.id !== id), record];
+  if (state.demo) samples = state.records;
+  else accountRecords = state.records;
+}
+async function remove(type,id) {
+  if (!state.demo) await api('/api/'+type+'/'+id, {method:'DELETE'});
+  state.records = state.records.filter((item) => item.type !== type || item.id !== id);
+  if (state.demo) samples = state.records;
+  else accountRecords = state.records;
+}
+function toggleDemo(on) {
+  state.demo = on;
+  state.records = on ? samples : accountRecords;
+  const url = new URL(location.href);
+  if (on) url.searchParams.set('demo','1');
+  else url.searchParams.delete('demo');
+  history.replaceState(null, '', url);
+  state.invest = null;
+  render();
+}
+function setMonth(month) {
+  state.month = state.calMonth = month;
+  state.day = month === currentMonth ? today : month + '-01';
+}
+
+function calendar() {
+  const month = state.calMonth;
+  const start = parseDate(month + '-01').getUTCDay();
+  const size = new Date(parseDate(shiftMonth(month,1)+'-01').getTime() - 86400000).getUTCDate();
+  const items = monthTransactions(month).filter((item) => item.kind === 'expense');
+  const days = new Map();
+  for (const item of items) {
+    if (!days.has(item.date)) days.set(item.date, []);
+    days.get(item.date).push(item);
+  }
+  return `<div class="calendar-month">${iconBtn('chevron_left','Mês anterior','previous-month')}<strong>${fmtMonth(month)}</strong>${iconBtn('chevron_right','Próximo mês','next-month')}</div>
+    <div class="calendar-grid" aria-label="Gastos por dia em ${fmtMonth(month)}">
+      ${['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'].map((name) => `<span class="weekday">${name}</span>`).join('')}
+      ${'<span aria-hidden="true"></span>'.repeat(start)}
+      ${Array.from({length:size},(_,i) => {
+        const date = dayStamp(month,i+1);
+        const total = sum(days.get(date) || []);
+        const classes = [total?'has':'', date===today?'today':'', date===state.day?'sel':''].join(' ');
+        return `<button class="day ${classes}" data-action="select-day" data-date="${date}" aria-pressed="${date===state.day}" aria-label="${humanDate(date)}, gastos de ${brl.format(total)}" title="${brl.format(total)}"><span>${i+1}</span>${total ? `<small>${compact.format(total)}</small>` : ''}</button>`;
+      }).join('')}
+    </div>`;
+}
+function dayDetails(compactView=false) {
+  const date = state.day;
+  const allDay = all('movimento').filter((entry) => entry.date === date);
+  const expenses = allDay.filter((item) => item.kind === 'expense');
+  if (compactView) return `<div class="day-summary"><span><strong>${humanDate(date)}</strong> · ${expenses.length} ${expenses.length === 1 ? 'gasto' : 'gastos'}</span><strong>${brl.format(sum(expenses))}</strong></div>
+    ${expenses.length ? `<p class="help">${expenses.slice(0,3).map((item) => escape(item.name)+' · '+brl.format(item.amount)).join('<br>')}${expenses.length > 3 ? '<br>Veja todos no calendário.' : ''}</p>` : ''}`;
+  return `<div class="calculation"><span>Total gasto em ${humanDate(date)}</span><strong class="stat-value">${brl.format(sum(expenses))}</strong></div>
+    ${allDay.length ? transactionTable(allDay,true) : empty('Nenhum lançamento neste dia.')}
+    <div class="form-actions">${btn('Adicionar neste dia','add-day','add','primary')}</div>`;
+}
+function transactionTable(list, actions=false) {
+  if (!list.length) return empty('Nenhum lançamento neste período.');
+  return `<div class="table-wrap"><table><thead><tr><th>Descrição</th><th>Data</th><th>Valor</th>${actions ? '<th>Ações</th>' : ''}</tr></thead><tbody>${list.map((item) => `<tr>
+    <td><div class="tx"><span class="tile-icon ${item.kind === 'income' ? 'green' : ''}">${icon(symbols[item.category] || 'receipt_long')}</span><span><strong>${escape(item.name)}</strong><br><span class="muted small">${escape(item.category)}</span></span></div></td>
+    <td class="nowrap">${item.date.slice(8,10)}/${item.date.slice(5,7)}</td><td class="nowrap ${item.kind==='income' ? 'positive' : 'negative'}">${item.kind==='income' ? '+' : '−'} ${brl.format(item.amount)}</td>
+    ${actions ? `<td><div class="controls nowrap" style="justify-content:end;flex-wrap:nowrap">${iconBtn('edit','Editar lançamento','edit-tx',`data-id="${item.id}"`)}${iconBtn('delete','Excluir lançamento','delete-tx',`data-id="${item.id}"`,'danger')}</div></td>` : ''}
+  </tr>`).join('')}</tbody></table></div>`;
+}
+function stat(title,value,note,glyph,cls='') {
+  return `<article class="card stat"><div class="stat-label"><span>${title}</span><span class="tile-icon ${cls}">${icon(glyph)}</span></div><strong class="stat-value">${brl.format(value)}</strong><span class="stat-note">${note}</span></article>`;
+}
+function overview() {
+  const items = monthTransactions(state.month);
+  const inc = amountBy(items,'income'), exp = amountBy(items,'expense');
+  const stats = [
+    stat('Saldo do mês',round(inc-exp),'Receitas menos despesas','account_balance_wallet'),
+    stat('Receitas',inc,`${items.filter((x) => x.kind==='income').length} entradas no mês`,'south_west','green'),
+    stat('Despesas',exp,`${items.filter((x) => x.kind==='expense').length} saídas no mês`,'north_east','rose'),
+    stat('Média semanal',exp / (new Date(parseDate(shiftMonth(state.month,1)+'-01').getTime()-86400000).getUTCDate() / 7),'Média semanal do mês','date_range','blue'),
+  ];
+  const firstName = state.demo ? 'Alex' : state.owner?.split(' ')[0];
+  return head(firstName ? 'Olá, '+escape(firstName)+'!' : 'Visão geral','Acompanhe o que entrou, saiu e ficou no seu bolso.',monthControl('month',state.month,'Mês da visão geral'))+
+    `<section class="stats" aria-label="Resumo mensal">${stats.join('')}</section>
+      <div class="split">
+        <section class="card panel">${panelHead('Fluxo do mês','Evolução acumulada de receitas e despesas')}
+          <div class="legend"><span><i class="dot green"></i> Receitas</span><span><i class="dot rose"></i> Despesas</span></div>
+          <canvas class="chart" id="flow" role="img" aria-label="Receitas acumuladas ${brl.format(inc)} e despesas acumuladas ${brl.format(exp)} no mês"></canvas>
+        </section>
+        <section class="card panel">${panelHead('Calendário de gastos','Selecione um dia para ver os detalhes','<a class="text-btn" href="#calendario">Ver calendário</a>')}
+          ${calendar()}${dayDetails(true)}
+        </section>
+      </div>
+      <section class="card panel">${panelHead('Lançamentos recentes', 'Movimentações do mês selecionado','<a class="text-btn" href="#movimentos">Ver lançamentos</a>')}
+        ${items.length ? transactionTable(newest(items).slice(0,5)) : empty('Comece registrando uma receita ou uma despesa.<br>'+btn('Novo lançamento','add','add','primary'))}
+      </section>`;
+}
+
+function monthControl(id, month, name) {
+  return `<input class="period" type="month" id="${id}" aria-label="${name}" value="${month}" min="1900-01" max="2199-12">`;
+}
+function movements() {
+  const list = newest(monthTransactions(state.month)).filter((item) => state.filter === 'all' || item.kind === state.filter);
+  return head('Lançamentos','Registre e acompanhe as movimentações da sua conta.')+
+    `<section class="card panel">
+      ${panelHead('Movimentações','Filtre por mês ou tipo de lançamento.')}
+      <div class="controls" style="margin-bottom:16px">${field('Mês',monthControl('month',state.month,'Mês dos lançamentos'))}
+        ${field('Tipo','<select id="filter-kind"><option value="all">Todos</option><option value="income">Receitas</option><option value="expense">Despesas</option></select>')}
+      </div>
+      ${transactionTable(list,true)}
+    </section>`;
+}
+function calendarPage() {
+  const expenses = monthTransactions(state.calMonth).filter((item) => item.kind === 'expense');
+  return head('Calendário de gastos','Veja quanto você gastou em cada dia e consulte os lançamentos.')+
+    `<div class="split">
+      <section class="card panel">${panelHead('Gastos no mês',`${brl.format(sum(expenses))} em ${expenses.length} lançamentos`,btn('Hoje','today','today'))}
+      ${calendar()}</section>
+      <section class="card panel">${panelHead('Detalhes do dia','Receitas e despesas do dia selecionado')}${dayDetails()}</section>
+    </div>`;
+}
+
+function salaryDefaults() {
+  return { gross:0,deductions:0,dependents:0,payroll:true,date:today,benefits:[
+    {name:'Alimentação',amount:0,benefit:true},
+    {name:'Premiação',amount:0,benefit:true},
+    {name:'Transporte',amount:0,benefit:true},
+  ]};
+}
+function benefitRow(item, number) {
+  return `<div class="benefit">
+    ${field('Nome',`<input data-benefit-name maxlength="80" value="${escape(item.name)}" placeholder="Ex. Auxílio-creche" required aria-label="Nome do item ${number}">`)}
+    ${field('Valor (R$)',`<input type="number" data-benefit-value min="0" max="100000000" step=".01" value="${item.amount}" required aria-label="Valor do item ${number}">`)}
+    <label class="check"><input type="checkbox" data-benefit-mark ${item.benefit?'checked':''}> Benefício</label>
+    ${iconBtn('delete','Remover item','remove-benefit','','danger')}
+  </div>`;
+}
+function row(label, value, cls='') {
+  return `<div class="summary-row"><span>${label}</span><strong class="${cls}">${value}</strong></div>`;
+}
+function salaryPage() {
+  const config = all('salario')[0] || salaryDefaults();
+  return head('Salário e benefícios','Calcule o salário líquido, organize os benefícios e registre o pagamento.')+
+  `<div class="split">
+    <section class="card panel">${panelHead('Dados do salário','Informe os valores mensais em reais.')}
+      <form id="salary-form">
+        <div class="grid-fields">
+          ${field('Salário bruto (R$)',moneyInput('gross',config.gross))}
+          ${field('Outros descontos (R$)',moneyInput('deductions',config.deductions))}
+          ${field('Dependentes para IRRF',`<input type="number" name="dependents" min="0" max="99" step="1" required value="${config.dependents}">`)}
+          ${field('Data do pagamento',`<input type="date" name="date" value="${config.date}" required>`)}
+          <label class="check full"><input type="checkbox" name="payroll" ${config.payroll?'checked':''}> Calcular INSS e IRRF pelas tabelas de 2026</label>
+        </div>
+        <div class="panel-head" style="margin:22px 0 9px">
+          <div><h3>Benefícios e adicionais</h3><p class="muted small">Marque Benefício para somar o valor ao pacote. Desmarque se for um adicional tributável pago em dinheiro.</p></div>
+        </div>
+        <div id="benefits">${config.benefits.map((item,i) => benefitRow(item,i+1)).join('')}</div>
+        <div class="form-actions" style="justify-content:space-between">
+          ${btn('Adicionar item','add-benefit','add')}
+          <button class="btn primary" type="submit">${icon('save')} Salvar cálculo</button>
+        </div>
+        <p class="error" id="salary-error" role="alert"></p>
+      </form>
+    </section>
+    <section class="card panel">${panelHead('Estimativa do mês','Valores atualizados conforme você preenche.')}
+      <div id="salary-result"></div>
+      <div class="form-actions">${btn('Registrar salário líquido','record-salary','receipt_long')}</div>
+      <p class="help">Estimativa para um vínculo CLT, sem 13º, férias ou deduções específicas além dos dependentes. Consulte as tabelas oficiais de <a href="https://www.gov.br/inss/pt-br/direitos-e-deveres/inscricao-e-contribuicao/tabela-de-contribuicao-mensal" target="_blank" rel="noopener">INSS</a> e <a href="https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/tabelas/2026" target="_blank" rel="noopener">IRRF</a>.</p>
+    </section>
+  </div>`;
+}
+function readSalary() {
+  const form = $('#salary-form');
+  const values = new FormData(form);
+  return { gross:Number(values.get('gross')),deductions:Number(values.get('deductions')),dependents:Number(values.get('dependents')),
+    payroll:values.has('payroll'),date:values.get('date'),
+    benefits:[...form.querySelectorAll('.benefit')].map((element) => ({
+      name:$('[data-benefit-name]',element).value.trim(), amount:Number($('[data-benefit-value]',element).value), benefit:$('[data-benefit-mark]',element).checked,
+    })),
+  };
+}
+function salaryResult() {
+  const data = readSalary();
+  const result = salary(data);
+  $('#salary-result').innerHTML = `<div class="calculation"><span>Salário líquido estimado</span><strong class="stat-value">${brl.format(result.net)}</strong></div>
+    ${row('Bruto incluindo adicionais',brl.format(result.taxable))}
+    ${row('INSS',brl.format(result.inss))}
+    ${row('IRRF',brl.format(result.irrf))}
+    ${row('Outros descontos',brl.format(data.deductions))}
+    ${row('Benefícios',brl.format(result.benefitsTotal),'positive')}
+    ${row('Líquido + benefícios',brl.format(result.total))}`;
+}
+
+const investmentDefaults = { name:'',product:'Tesouro Direto',initial:1000,monthly:200,months:12,rate:8 };
+function investmentPage() {
+  const chosen = all('investimento').find((item) => item.id === state.invest) || investmentDefaults;
+  const saved = all('investimento');
+  return head('Investimentos','Simule aportes e compare cenários de rendimento.')+
+    `<div class="split">
+      <section class="card panel">${panelHead('Simulador de investimentos','Escolha o tipo e informe a rentabilidade anual que quer simular.')}
+        <form id="invest-form"><div class="grid-fields">
+          ${field('Tipo de investimento',`<select name="product">${options(products,chosen.product)}</select>`)}
+          ${field('Nome do cenário',`<input name="name" maxlength="100" placeholder="Ex. Reserva de emergência" value="${escape(chosen.name)}">`)}
+          ${field('Valor inicial (R$)',moneyInput('initial',chosen.initial))}
+          ${field('Aporte mensal (R$)',moneyInput('monthly',chosen.monthly))}
+          ${field('Prazo em meses',`<input type="number" name="months" min="1" max="600" step="1" value="${chosen.months}" required>`)}
+          ${field('Rentabilidade anual (%)',moneyInput('rate',chosen.rate,-99.99,100))}
+        </div>
+        <p class="help">Use a taxa anual efetiva. Em CDB ou CDI, informe a taxa anual que deseja simular em vez de preencher o percentual do CDI. Ações também aceitam taxa negativa.</p>
+        <div class="form-actions">${state.invest ? btn('Novo cenário','new-invest','add') : ''}<button class="btn primary">${icon('save')} Salvar cenário</button></div>
+        <p class="error" id="invest-error" role="alert"></p></form>
+      </section>
+      <section class="card panel">${panelHead('Projeção','Crescimento do saldo com aportes no fim de cada mês.')}
+        <div id="investment-result"></div>
+        <canvas class="chart" id="investment-chart" role="img" aria-label="Evolução do saldo simulado ao longo dos meses"></canvas>
+        <p class="help">Projeções hipotéticas, em valores brutos. Impostos, taxas, inflação e variações de mercado ficam fora do cálculo.</p>
+      </section>
+    </div>
+    <section class="card panel">${panelHead('Cenários salvos','Compare o valor aportado, o rendimento e o saldo final de cada cenário.')}
+    ${saved.length ? `<div class="table-wrap"><table><thead><tr><th>Cenário</th><th>Prazo</th><th>Aportado</th><th>Rendimento</th><th>Saldo final</th><th>Ações</th></tr></thead><tbody>
+      ${saved.map((entry) => {
+        const {final,invested,profit} = projection(entry);
+        return `<tr><td><strong>${escape(entry.name)}</strong><br><span class="muted small">${entry.product} · ${entry.rate.toLocaleString('pt-BR')}% a.a.</span></td>
+          <td class="nowrap">${entry.months} meses</td><td class="nowrap">${brl.format(invested)}</td><td class="nowrap ${profit<0?'negative':'positive'}">${brl.format(profit)}</td><td class="nowrap">${brl.format(final)}</td>
+          <td><div class="controls nowrap" style="justify-content:end;flex-wrap:nowrap">${iconBtn('edit','Editar cenário','edit-invest',`data-id="${entry.id}"`)}${iconBtn('delete','Excluir cenário','delete-invest',`data-id="${entry.id}"`,'danger')}</div></td></tr>`;
+      }).join('')}</tbody></table></div>` : empty('Salve pelo menos dois cenários para comparar os resultados.')}
+    </section>`;
+}
+function readInvestment() {
+  const form = new FormData($('#invest-form'));
+  const product = form.get('product');
+  return { name:form.get('name').trim() || product,product,initial:Number(form.get('initial')),monthly:Number(form.get('monthly')),
+    months:Number(form.get('months')),rate:Number(form.get('rate')) };
+}
+function investmentResult() {
+  const form = $('#invest-form');
+  if (![...form.elements].every((element) => element.validity.valid)) return;
+  const data = readInvestment();
+  const { final, invested, profit, values } = projection(data);
+  $('#investment-result').innerHTML = `<div class="calculation"><span>Saldo projetado em ${data.months} ${data.months===1?'mês':'meses'}</span><strong class="stat-value">${brl.format(final)}</strong></div>
+    ${row('Total aportado',brl.format(invested))}${row('Rendimento projetado',brl.format(profit),profit<0?'negative':'positive')}`;
+  const canvas = $('#investment-chart');
+  canvas.setAttribute('aria-label','Saldo inicial de '+brl.format(data.initial)+' e saldo final de '+brl.format(final));
+  drawChart(canvas,[{values,color:'#6b4ae0'}],progressLabels(data.months,'mês'));
+}
+
+function reportPage() {
+  const base = monthTransactions(state.month), prior = monthTransactions(state.compare);
+  const baseInc = amountBy(base,'income'), baseExp = amountBy(base,'expense');
+  const priorInc = amountBy(prior,'income'), priorExp = amountBy(prior,'expense');
+  const metrics = [['Receitas',baseInc,priorInc], ['Despesas',baseExp,priorExp], ['Saldo',round(baseInc-baseExp),round(priorInc-priorExp)]];
+  const costs = (items, category) => sum(items.filter((x) => x.kind === 'expense' && x.category === category));
+  const list = [...new Set([...base,...prior].filter((x) => x.kind==='expense').map((x) => x.category))]
+    .sort((a,b) => costs(base,b)+costs(prior,b)-costs(base,a)-costs(prior,a));
+  const variation = (main,other) => {
+    const delta = round(main-other);
+    return `<span class="${delta===0?'muted':''}">${delta>0?'+':''}${brl.format(delta)}</span>${other>0 ? `<span class="muted small"> · ${new Intl.NumberFormat('pt-BR',{style:'percent',maximumFractionDigits:1,signDisplay:'exceptZero'}).format(delta/other)}</span>` : ''}`;
+  };
+  const reportTable = (pairs) => `<div class="table-wrap"><table><thead><tr><th>Indicador</th><th style="text-transform:capitalize">${fmtMonth(state.month)}</th><th style="text-transform:capitalize">${fmtMonth(state.compare)}</th><th>Diferença</th></tr></thead><tbody>
+    ${pairs.map(([label,left,right]) => `<tr><td><strong>${escape(label)}</strong></td><td class="nowrap">${brl.format(left)}</td><td class="nowrap">${brl.format(right)}</td><td class="nowrap">${variation(left,right)}</td></tr>`).join('')}</tbody></table></div>`;
+  const max = Math.max(1, ...list.map((name) => costs(base,name)));
+  return head('Relatórios','Compare dois meses e veja quais categorias mais pesaram no orçamento.')+
+    `<section class="card panel">
+      ${panelHead('Comparar períodos','Selecione os meses para atualizar os indicadores.')}
+      <div class="controls" style="margin-bottom:14px">${field('Mês principal',monthControl('month',state.month,'Mês principal'))}${field('Mês de comparação',monthControl('compare',state.compare,'Mês de comparação'))}</div>
+      ${reportTable(metrics)}
+    </section>
+    <div class="split">
+      <section class="card panel">${panelHead('Despesas por categoria','Comparativo entre os períodos selecionados.')}${list.length ? reportTable(list.map((name) => [name,costs(base,name),costs(prior,name)])) : empty('Nenhuma despesa nos meses selecionados.')}</section>
+      <section class="card panel">${panelHead('Distribuição das despesas','Gastos por categoria no mês principal.')}
+        ${baseExp ? `<div class="report-bars">${list.filter((name) => costs(base,name)>0).map((name) => {
+          const cost = costs(base,name);
+          return `<div class="bar-line"><strong>${escape(name)}</strong><div class="bar-track" aria-hidden="true"><div class="bar-fill" style="width:${cost/max*100}%"></div></div><span>${brl.format(cost)}</span></div>`;
+        }).join('')}</div>` : empty('Sem despesas no mês principal.')}
+      </section>
+    </div>`;
+}
+
+
+function drawChart(canvas, series, labels) {
+  if (!canvas) return;
+  const width = canvas.clientWidth, height = canvas.clientHeight;
+  if (!width || !height) return;
+  const scale = Math.min(devicePixelRatio || 1, 2);
+  canvas.width = Math.round(width * scale);
+  canvas.height = Math.round(height * scale);
+  const ctx = canvas.getContext('2d');
+  ctx.scale(scale,scale);
+  const raw = Math.max(0,...series.flatMap((line) => line.values));
+  const base = Math.pow(10,Math.floor(Math.log10(raw / 4 || 1)));
+  const step = ([1,2,2.5,5,10].find((n) => n*base >= raw / 4) || 10)*base;
+  const max = step*4;
+  const length = series[0].values.length;
+  const top = 12, bottom = height-28, left = 52, right = width-18;
+  const x = (i) => left+i*(right-left)/Math.max(1,length-1);
+  const y = (value) => bottom-value*(bottom-top)/max;
+  ctx.font = '11px DM Sans, sans-serif';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#69667d';
+  for (let i=0;i<=4;i++) {
+    const value = step*i;
+    ctx.strokeStyle = '#ebeaf1';
+    ctx.beginPath(); ctx.moveTo(left,y(value)); ctx.lineTo(right,y(value)); ctx.stroke();
+    ctx.fillText('R$ '+compact.format(value),left-6,y(value),left-7);
+  }
+  ctx.textAlign = 'center';
+  for (const [i,label] of labels) ctx.fillText(label,x(i),bottom+16,46);
+  for (const line of series) {
+    const plot = () => line.values.forEach((value,i) => i ? ctx.lineTo(x(i),y(value)) : ctx.moveTo(x(0),y(value)));
+    if (line.fill) {
+      ctx.beginPath(); plot(); ctx.lineTo(right,bottom); ctx.lineTo(left,bottom); ctx.closePath();
+      ctx.fillStyle = line.fill; ctx.fill();
+    }
+    ctx.beginPath(); plot(); ctx.strokeStyle = line.color; ctx.lineWidth = 2.5; ctx.lineJoin = 'round'; ctx.stroke();
+  }
+}
+function progressLabels(length, prefix) {
+  return [...new Set([0,.25,.5,.75,1].map((fraction) => Math.round(length*fraction)))].map((index) =>
+    [index, prefix ? (index ? index+' '+prefix : 'Início') : String(index+1)]);
+}
+function overviewChart() {
+  const list = monthTransactions(state.month);
+  const length = new Date(parseDate(shiftMonth(state.month,1)+'-01').getTime()-86400000).getUTCDate();
+  const lines = [['income','#10876d','#0aa88712'],['expense','#d35a78']].map(([kind,color,fill]) => {
+    const values = Array.from({length},(_,i) => sum(list.filter((item) => item.kind === kind && Number(item.date.slice(8)) <= i+1)));
+    return { color,fill,values };
+  });
+  drawChart($('#flow'),lines,progressLabels(length-1));
+}
+function render() {
+  $('#crumb').textContent = sections[state.page][0];
+  $('#nav').innerHTML = '<p class="nav-label">MENU PRINCIPAL</p>' + Object.entries(sections).map(([key,[label,glyph]]) =>
+    `<a class="nav-item ${key===state.page?'active':''}" href="#${key}" ${key===state.page?'aria-current="page"':''} aria-label="${label}" title="${label}">${icon(glyph)}<span>${label}</span></a>`).join('');
+  const person = state.demo ? 'Alex' : state.owner;
+  $('#profile').innerHTML = `<span class="avatar">${escape((person || 'C').slice(0,1).toUpperCase())}</span><div><strong>${escape(person || 'ClaroFin')}</strong><small>${state.demo ? 'Conta de exemplo' : 'Conta pessoal'}</small></div>
+    ${state.owner ? iconBtn('logout','Sair da conta','signout') : ''}`;
+  $('#top-actions').innerHTML = (state.demo ? '' : btn('Ver exemplo','demo','science')) +
+    (state.owner || state.demo ? btn('Novo lançamento','add','add','primary') : '');
+  main.setAttribute('aria-busy','false');
+  if (!state.owner && !state.demo) {
+    const creating = state.authMode === 'cadastro';
+    main.innerHTML = head('Suas finanças começam aqui','Cada conta tem seu próprio espaço para registrar e acompanhar os dados.') +
+      `<section class="card panel auth-card">
+      ${panelHead(creating ? 'Crie sua conta' : 'Entre na sua conta')}
+      <form id="auth-form">
+        <div class="grid-fields">
+          ${creating ? field('Nome','<input name="nome" autocomplete="name" maxlength="80" required>','full') : ''}
+          ${field('E-mail','<input type="email" name="email" autocomplete="email" maxlength="254" required>','full')}
+          ${field('Senha','<input type="password" name="senha" autocomplete="'+(creating?'new-password':'current-password')+'" minlength="8" maxlength="128" required>','full')}
+        </div>
+        <p class="error" role="alert">${escape(state.fault)}</p>
+        <div class="form-actions"><button class="btn primary" type="submit">${creating ? 'Criar conta' : 'Entrar'}</button></div>
+      </form>
+      <div class="controls auth-links">
+        <button type="button" class="text-btn" data-action="auth-mode">${creating ? 'Já tenho conta' : 'Criar uma conta'}</button>
+        <button type="button" class="text-btn" data-action="demo">Ver demonstração</button>
+      </div></section>`;
+    return;
+  }
+  const views = {inicio:overview,movimentos:movements,calendario:calendarPage,salario:salaryPage,investimentos:investmentPage,relatorios:reportPage};
+  main.innerHTML = (state.demo ? `<div class="demo"><span><strong>Demonstração</strong> · Dados fictícios. As alterações duram até recarregar.</span><button type="button" class="text-btn" data-action="live">Sair do exemplo</button></div>` :
+    state.page === 'inicio' && !state.records.length ? `<div class="demo"><span><strong>Seu painel está pronto.</strong> Adicione um lançamento ou explore com dados fictícios.</span><button type="button" class="text-btn" data-action="demo">Ver exemplo</button></div>` : '') +
+    views[state.page]();
+  if (state.page === 'inicio') overviewChart();
+  if (state.page === 'movimentos') $('#filter-kind').value = state.filter;
+  if (state.page === 'salario') salaryResult();
+  if (state.page === 'investimentos') investmentResult();
+}
+function showDialog(markup) {
+  dialog.innerHTML = markup;
+  if (!dialog.open) dialog.showModal();
+}
+function transactionDialog(item = {}) {
+  if (!state.owner && !state.demo) { toast('Entre na sua conta ou abra a demonstração.'); return; }
+  const { id='', name='', amount, date=state.month===currentMonth?today:state.month+'-01', category='Alimentação', kind='expense' } = item;
+  const extraCategories = [...new Set([...categories, ...all('movimento').map((entry) => entry.category), category])];
+  showDialog(`<form id="tx-form" data-id="${id}">
+    <div class="panel-head"><h2 id="dialog-title">${id ? 'Editar lançamento' : 'Novo lançamento'}</h2>${iconBtn('close','Fechar','close')}</div>
+    <div class="grid-fields">
+      ${field('Descrição',`<input name="name" maxlength="100" required autofocus value="${escape(name)}" placeholder="Ex. Supermercado">`,'full')}
+      ${field('Tipo',`<select name="kind"><option value="expense" ${kind==='expense'?'selected':''}>Despesa</option><option value="income" ${kind==='income'?'selected':''}>Receita</option></select>`)}
+      ${field('Valor (R$)',moneyInput('amount',amount,.01))}
+      ${field('Data',`<input type="date" name="date" min="1900-01-01" max="2199-12-31" value="${date}" required>`)}
+      ${field('Categoria',`<input name="category" list="category-list" maxlength="50" required value="${escape(category)}"><datalist id="category-list">${options(extraCategories,'')}</datalist>`)}
+    </div><p class="error" role="alert"></p>
+    <div class="form-actions">${btn('Cancelar','close')}<button class="btn primary">${icon('save')} Salvar lançamento</button></div>
+    </form>`);
+}
+function deletionDialog(type, id) {
+  const item = all(type).find((entry) => entry.id === id);
+  if (!item) return;
+  showDialog(`<form id="delete-form" data-id="${id}" data-type="${type}">
+    <div class="panel-head"><h2 id="dialog-title">Excluir ${type==='movimento'?'lançamento':'cenário'}</h2>${iconBtn('close','Fechar','close')}</div>
+    <p class="muted">Você quer excluir <strong>${escape(item.name)}</strong>?</p>
+    <p class="error" role="alert"></p><div class="form-actions">${btn('Cancelar','close')}<button class="btn primary">Confirmar exclusão</button></div>
+  </form>`);
+}
+
+
+function nav() {
+  const requested = location.hash.slice(1);
+  if (requested === 'content') return;
+  state.page = Object.hasOwn(sections, requested) ? requested : 'inicio';
+  if (state.page === 'inicio' && state.calMonth !== state.month) setMonth(state.calMonth);
+  $('.sidebar').classList.remove('open');
+  $('#menu').setAttribute('aria-expanded','false');
+  $('#menu').setAttribute('aria-label','Abrir menu');
+  render();
+}
+function calendarOffset(by) {
+  const month = shiftMonth(state.calMonth, by);
+  if (month < '1900-01' || month > '2199-12') return;
+  if (state.page === 'inicio') setMonth(month);
+  else {
+    state.calMonth=month;
+    state.day=month===currentMonth?today:month+'-01';
+  }
+  render();
+  $(`[data-action="${by<0?'previous-month':'next-month'}"]`)?.focus();
+}
+const handlers = {
+  add: () => transactionDialog(),
+  'add-day': () => transactionDialog({date:state.day}),
+  'edit-tx': (node) => transactionDialog(all('movimento').find((item) => item.id===node.dataset.id)),
+  'delete-tx': (node) => deletionDialog('movimento',node.dataset.id),
+  'new-invest': () => { state.invest = null; render(); },
+  'edit-invest': (node) => { state.invest = node.dataset.id; render(); $('#invest-form').elements.name.focus(); },
+  'delete-invest': (node) => deletionDialog('investimento',node.dataset.id),
+  close: () => dialog.close(),
+  'previous-month': () => calendarOffset(-1),
+  'next-month': () => calendarOffset(1),
+  today: () => { setMonth(currentMonth); render(); },
+  'select-day': (node) => { state.day=node.dataset.date; render(); $('[data-date="'+state.day+'"]')?.focus(); },
+  demo: () => toggleDemo(true),
+  live: () => toggleDemo(false),
+  'auth-mode': () => {
+    state.authMode = state.authMode === 'entrar' ? 'cadastro' : 'entrar';
+    state.fault = '';
+    render();
+  },
+  signout: async () => {
+    try {
+      await api('/api/auth/sair',{method:'POST'});
+      state.owner = null;
+      accountRecords = [];
+      state.authMode = 'entrar';
+      history.replaceState(null,'','/');
+      toggleDemo(false);
+      nav();
+    } catch (error) { toast(error.message); }
+  },
+  'add-benefit': () => {
+    const list = $('#benefits');
+    if (list.childElementCount >= 30) { toast('Limite de 30 itens por cálculo.'); return; }
+    list.insertAdjacentHTML('beforeend', benefitRow({name:'',amount:0,benefit:true},list.childElementCount+1));
+    $('[data-benefit-name]',list.lastElementChild).focus();
+  },
+  'remove-benefit': (node) => { node.closest('.benefit').remove(); salaryResult(); },
+  'record-salary': () => {
+    const form = $('#salary-form');
+    if (!form.reportValidity()) return;
+    const data = readSalary();
+    const result = salary(data);
+    if (result.net <= 0) { toast('Preencha um salário líquido positivo antes de registrar.'); return; }
+    const id = 'salario-' + monthOf(data.date);
+    const existing = all('movimento').find((item) => item.id===id);
+    transactionDialog({ id, name:'Salário mensal', amount:result.net, date:data.date, category:'Salário', kind:'income' });
+    $('#dialog-title').textContent = existing ? 'Atualizar salário do mês' : 'Registrar salário líquido';
+  },
+};
+document.addEventListener('click',(event) => {
+  const node = event.target.closest('[data-action]');
+  if (node) handlers[node.dataset.action]?.(node);
+});
+$('#menu').addEventListener('click',() => {
+  const open = $('.sidebar').classList.toggle('open');
+  $('#menu').setAttribute('aria-expanded',String(open));
+  $('#menu').setAttribute('aria-label',open?'Fechar menu':'Abrir menu');
+});
+document.addEventListener('change',(event) => {
+  const { id,value } = event.target;
+  if ((id==='month'||id==='compare') && !/^\d{4}-\d{2}$/.test(value)) return;
+  if ((id==='month'||id==='compare') && (value<'1900-01'||value>'2199-12')) return;
+  if (id === 'month') { setMonth(value); render(); $('#month')?.focus(); }
+  if (id === 'compare') { state.compare=value; render(); $('#compare')?.focus(); }
+  if (id === 'filter-kind') { state.filter=value; render(); $('#filter-kind')?.focus(); }
+});
+document.addEventListener('input',(event) => {
+  if (event.target.closest('#salary-form')) salaryResult();
+  if (event.target.closest('#invest-form')) investmentResult();
+});
+document.addEventListener('submit',async (event) => {
+  const form=event.target;
+  if (!['auth-form','tx-form','salary-form','invest-form','delete-form'].includes(form.id)) return;
+  event.preventDefault();
+  const error = $('.error',form);
+  error.textContent='';
+  const submit = form.querySelector('button[type="submit"],button:not([type])');
+  submit.disabled = true;
+  try {
+    if (form.id === 'auth-form') {
+      const values = Object.fromEntries(new FormData(form));
+      await api('/api/auth/'+state.authMode,{method:'POST',body:JSON.stringify(values)});
+      const account = await api('/api/conta');
+      state.owner = account.name;
+      state.fault = '';
+      accountRecords = state.records = account.records;
+      nav();
+      return;
+    }
+    if (form.id === 'tx-form') {
+      const values = new FormData(form);
+      const transaction = Object.fromEntries(values.entries());
+      transaction.amount = Number(transaction.amount);
+      transaction.name = transaction.name.trim();
+      transaction.category = transaction.category.trim();
+      if (!transaction.name || !transaction.category) throw new Error('Informe a descrição e a categoria.');
+      await save('movimento',form.dataset.id || uid(),transaction);
+      if (state.page === 'calendario') { state.calMonth=monthOf(transaction.date); state.day=transaction.date; }
+      else if (state.page === 'inicio' || state.page === 'movimentos') setMonth(monthOf(transaction.date));
+      dialog.close();
+      toast('Lançamento salvo.');
+    }
+    if (form.id === 'salary-form') {
+      const data = readSalary();
+      if (data.benefits.some((item) => !item.name)) throw new Error('Informe o nome de cada item.');
+      await save('salario','config',data);
+      toast('Cálculo de salário salvo.');
+    }
+    if (form.id === 'invest-form') {
+      const id = state.invest || uid();
+      await save('investimento',id,readInvestment());
+      state.invest=id;
+      toast('Cenário salvo.');
+    }
+    if (form.id === 'delete-form') {
+      const { type, id } = form.dataset;
+      await remove(type,id);
+      if (state.invest===id) state.invest=null;
+      dialog.close();
+      toast('Registro excluído.');
+    }
+    if (form.id !== 'tx-form' || state.page !== 'salario') render();
+  } catch (fault) { error.textContent = fault.message; }
+  finally { submit.disabled = false; }
+});
+let resize;
+window.addEventListener('resize',() => {
+  clearTimeout(resize);
+  resize = setTimeout(() => {
+    if ($('#flow')) overviewChart();
+    if ($('#invest-form')) investmentResult();
+  },110);
+});
+window.addEventListener('hashchange',nav);
+(async () => {
+  try {
+    const account = await api('/api/conta');
+    state.owner = account.name;
+    accountRecords = account.records;
+  } catch (error) {
+    if (error.message !== 'Entre para acessar suas finanças.') state.fault = error.message;
+  }
+  state.demo = new URL(location.href).searchParams.get('demo') === '1';
+  state.records = state.demo ? samples : accountRecords;
+  nav();
+})();

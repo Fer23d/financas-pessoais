@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="Controle seus gastos, acompanhe seu salário e compare seus investimentos com o ClaroFin.">
+  <meta name="theme-color" content="#15152a">
+  <title>ClaroFin — Finanças pessoais</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@24,400,0,0&display=swap">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <a href="#content" class="skip">Pular para o conteúdo</a>
+  <aside class="sidebar">
+    <a class="brand" href="#inicio" aria-label="ClaroFin, início">
+      <span class="brand-icon"><span></span><span></span><span></span></span>
+      <span>Claro<span class="brand-accent">Fin</span><small>FINANÇAS PESSOAIS</small></span>
+    </a>
+    <nav aria-label="Menu principal" id="nav"></nav>
+    <div class="sidebar-end">
+      <div class="privacy"><span class="symbol" aria-hidden="true">lock</span><div><strong>Seu espaço privado</strong><small>Dados vinculados à sua conta</small></div></div>
+      <div class="profile" id="profile"></div>
+    </div>
+  </aside>
+  <div class="workspace">
+    <header class="topbar">
+      <button class="icon-btn menu-toggle" id="menu" aria-label="Abrir menu" aria-expanded="false"><span class="symbol">menu</span></button>
+      <span class="breadcrumb"><span class="symbol" aria-hidden="true">space_dashboard</span> Meu espaço <span class="symbol sep" aria-hidden="true">chevron_right</span> <strong id="crumb">Visão geral</strong></span>
+      <div class="top-actions" id="top-actions"></div>
+    </header>
+    <main id="content" tabindex="-1" aria-busy="true"><p class="loading">Carregando sua conta…</p></main>
+  </div>
+  <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

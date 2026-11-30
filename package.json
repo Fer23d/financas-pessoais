@@ -1,0 +1,13 @@
+{
+  "name": "financas-pessoais",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "build": "node build.mjs",
+    "prestart": "npm run build",
+    "start": "node local.mjs",
+    "pretest": "npm run build",
+    "test": "node --test"
+  }
+}
