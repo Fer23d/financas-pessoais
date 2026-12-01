@@ -2,6 +2,12 @@
 
 App em português para registrar receitas e despesas, consultar os gastos por dia, estimar salário líquido e benefícios, simular investimentos e comparar meses. Cada pessoa se cadastra com e-mail e senha e acessa seus próprios registros.
 
+## Usar no navegador
+
+Abra o [Bolso no GitHub Pages](https://fer23d.github.io/financas-pessoais/). O app é publicado automaticamente a partir da branch `main`.
+
+Os cadastros e lançamentos dessa versão são salvos apenas no armazenamento local do navegador e não sincronizam entre dispositivos. Para persistência centralizada, rode o servidor Node.js conforme as instruções abaixo.
+
 ## Rodar
 
 Com Node.js 24 ou superior, execute na pasta do projeto.

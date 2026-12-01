@@ -5,6 +5,7 @@
   "engines": { "node": ">=24" },
   "scripts": {
     "build": "node build.mjs",
+    "build:pages": "node build-pages.mjs",
     "prestart": "npm run build",
     "start": "node local.mjs",
     "pretest": "npm run build",
