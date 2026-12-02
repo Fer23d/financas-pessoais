@@ -46,7 +46,7 @@ const symbols = {Alimentação:'restaurant',Casa:'home',Educação:'school',Laze
 const state = {
   page:'inicio', owner:null, records:[], demo:false, month:currentMonth, calMonth:currentMonth, day:today,
   compare:shiftMonth(currentMonth, -1), projectionMonths:12, filter:'all', invest:null, fault:'', authMode:'entrar',
-  statementPreview:null, statementError:'',
+  statementPreview:null, statementError:'', statementCardId:'',
 };
 const STORAGE_KEY = 'bolso-local-v1';
 const readLocal = () => {
@@ -75,12 +75,29 @@ function installmentDate(date, offset) {
   const lastDay=new Date(parseDate(shiftMonth(month,1)+'-01').getTime()-86400000).getUTCDate();
   return month+'-'+String(Math.min(Number(date.slice(8,10)),lastDay)).padStart(2,'0');
 }
+function cardBillingDate(date,billingDay,offset=0) {
+  const firstOffset=Number(date.slice(8,10))>billingDay?1:0;
+  const month=shiftMonth(monthOf(date),firstOffset+offset);
+  const lastDay=new Date(parseDate(shiftMonth(month,1)+'-01').getTime()-86400000).getUTCDate();
+  return month+'-'+String(Math.min(billingDay,lastDay)).padStart(2,'0');
+}
+function updateCardChargeHint() {
+  const form=$('#tx-form');
+  const hint=$('#card-charge-hint');
+  if(!form||!hint) return;
+  const card=all('cartao').find((entry)=>entry.id===form.elements.cardId?.value);
+  const date=form.elements.date?.value;
+  if(!card||!date||!Number.isInteger(Number(card.billingDay))) { hint.textContent='Informe uma data de compra e selecione um cartão com dia de cobrança.'; return; }
+  const charge=cardBillingDate(date,Number(card.billingDay));
+  hint.textContent=`Primeira cobrança prevista: ${charge.split('-').reverse().join('/')}. As parcelas seguintes entram na mesma data nos meses seguintes.`;
+}
 function cardInstallments(item) {
   if (!item.creditCard) return [item];
   const count=Math.min(600,Math.max(1,Math.floor(Number(item.installments)||1)));
   const part=round(item.amount/count);
+  const billingDay=Number(all('cartao').find((card)=>card.id===item.cardId)?.billingDay);
   return Array.from({length:count},(_,index)=>({
-    ...item,id:item.id,name:`${item.name} (${index+1}/${count})`,date:installmentDate(item.date,index),
+    ...item,id:item.id,name:`${item.name} (${index+1}/${count})`,date:Number.isInteger(billingDay)&&billingDay>=1&&billingDay<=31?cardBillingDate(item.date,billingDay,index):installmentDate(item.date,index),
     amount:index===count-1?round(item.amount-part*(count-1)):part,isInstallment:true,installmentIndex:index+1,installmentCount:count,
   }));
 }
@@ -96,11 +113,18 @@ function plannedInvestmentTransactions() {
     }).filter(Boolean);
   });
 }
-const allTransactions = () => [...all('movimento'),...plannedInvestmentTransactions()].flatMap(cardInstallments);
+function statementTransactions() {
+  return (state.statementPreview?.entries||[]).map((entry,index)=>({
+    type:'movimento',id:`extrato-${state.statementPreview.cardId}-${index}`,date:entry.date,name:entry.description,amount:entry.amount,
+    category:entry.kind==='expense'?'Cartão · extrato':'Estorno · extrato',kind:entry.kind==='expense'?'expense':'income',area:'Conta principal',
+    source:'card-statement',cardId:state.statementPreview.cardId,creditCard:true,installments:1,virtual:true,
+  }));
+}
+const allTransactions = () => [...all('movimento'),...plannedInvestmentTransactions(),...statementTransactions()].flatMap(cardInstallments);
 const transactionsThrough = (date) => allTransactions().filter((item)=>item.date<=date);
 const benefitKey = (name) => name.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
 const benefitAreas = () => all('area').filter((item)=>item.benefit===true);
-const cardMonthUsage = (id, month, excludeId='') => round(all('movimento').filter((item)=>item.creditCard&&item.cardId===id&&item.id!==excludeId)
+const cardMonthUsage = (id, month, excludeId='') => round([...all('movimento').filter((item)=>item.creditCard&&item.cardId===id&&item.id!==excludeId),...statementTransactions().filter((item)=>item.kind==='expense'&&item.cardId===id)]
   .flatMap(cardInstallments).filter((item)=>monthOf(item.date)===month).reduce((total,item)=>total+item.amount,0));
 const cardUsage = (id) => cardMonthUsage(id,currentMonth);
 const cardLabel = (id) => { const card=all('cartao').find((item)=>item.id===id); return card?`${card.name} · final ${card.lastFour}`:'Cartão de crédito'; };
@@ -324,7 +348,7 @@ function transactionTable(list, actions=false, calendarView=false) {
   return `<div class="table-wrap"><table><thead><tr><th>Descrição</th><th>Data</th><th>Valor</th>${actions ? '<th>Ações</th>' : ''}</tr></thead><tbody>${list.map((item) => `<tr>
     <td><div class="tx"><span class="tile-icon ${item.kind === 'income' ? 'green' : ''}">${icon(symbols[item.category] || 'receipt_long')}</span><span><strong>${escape(item.name)}</strong><br><span class="muted small">${item.creditCard?escape(cardLabel(item.cardId)):`${escape(item.category)} · ${escape(areaOf(item))}`}${item.isInstallment?` · parcela ${item.installmentIndex}/${item.installmentCount}`:''}</span></span></div></td>
     <td class="nowrap">${item.date.slice(8,10)}/${item.date.slice(5,7)}</td><td class="nowrap ${item.kind==='income' ? 'positive' : 'negative'}">${item.kind==='income' ? '+' : '−'} ${brl.format(item.amount)}</td>
-    ${actions ? `<td>${item.virtual?'<span class="muted small">Agendado</span>':`<div class="controls nowrap" style="justify-content:end;flex-wrap:nowrap">${calendarView?`<button type="button" class="btn secondary calendar-edit" aria-label="Editar lançamento ${escape(item.name)}" data-action="edit-tx" data-id="${escape(item.id)}">${icon('edit')}Editar</button>`:iconBtn('edit','Editar lançamento','edit-tx',`data-id="${item.id}"`)}<button type="button" class="btn secondary danger delete-row" data-action="delete-tx" data-id="${item.id}">${icon('delete')}Excluir</button></div>`}</td>` : ''}
+    ${actions ? `<td>${item.source==='card-statement'?'<span class="muted small">Extrato · somente leitura</span>':item.virtual?'<span class="muted small">Agendado</span>':`<div class="controls nowrap" style="justify-content:end;flex-wrap:nowrap">${calendarView?`<button type="button" class="btn secondary calendar-edit" aria-label="Editar lançamento ${escape(item.name)}" data-action="edit-tx" data-id="${escape(item.id)}">${icon('edit')}Editar</button>`:iconBtn('edit','Editar lançamento','edit-tx',`data-id="${item.id}"`)}<button type="button" class="btn secondary danger delete-row" data-action="delete-tx" data-id="${item.id}">${icon('delete')}Excluir</button></div>`}</td>` : ''}
   </tr>`).join('')}</tbody></table></div>`;
 }
 function stat(title,value,note,glyph,cls='') {
@@ -605,7 +629,7 @@ function creditCardsPage() {
   const cards=all('cartao');
   return head('Cartões','Organize limites e acompanhe as parcelas que comprometem cada cartão.',btn('Adicionar cartão','add-card','add','primary'))+
     `<section class="card panel">${panelHead('Meus cartões','Informe o nome, os quatro últimos dígitos e o limite de cada cartão.')}
-      ${cards.length?`<div class="area-balance-grid">${cards.map((card)=>{const used=cardUsage(card.id),available=round(card.limit-used);return `<article class="card stat"><div class="stat-label"><span>${escape(card.name)}${card.active===false?' · Inativo':''}</span><span class="tile-icon blue">${icon('credit_card')}</span></div><strong class="stat-value">${brl.format(available)}</strong><span class="stat-note">Disponível neste mês · limite ${brl.format(card.limit)}</span><div class="summary-row"><span>Final ${escape(card.lastFour)}</span><strong>${brl.format(used)} usados neste mês</strong></div><div class="form-actions">${iconBtn('edit','Editar cartão','edit-card',`data-id="${escape(card.id)}"`)}</div></article>`}).join('')}</div>`:empty('Nenhum cartão cadastrado. Adicione um para vincular compras e acompanhar as parcelas futuras.')}
+      ${cards.length?`<div class="area-balance-grid">${cards.map((card)=>{const used=cardUsage(card.id),available=round(card.limit-used);return `<article class="card stat"><div class="stat-label"><span>${escape(card.name)}${card.active===false?' · Inativo':''}</span><span class="tile-icon blue">${icon('credit_card')}</span></div><strong class="stat-value">${brl.format(available)}</strong><span class="stat-note">Disponível neste mês · limite ${brl.format(card.limit)}</span><div class="summary-row"><span>Final ${escape(card.lastFour)}</span><strong>${brl.format(used)} usados neste mês</strong></div><div class="summary-row"><span>Cobrança</span><strong>Dia ${Number(card.billingDay)||'não definido'}</strong></div><div class="form-actions">${iconBtn('edit','Editar cartão','edit-card',`data-id="${escape(card.id)}"`)}</div></article>`}).join('')}</div>`:empty('Nenhum cartão cadastrado. Adicione um para vincular compras e acompanhar as parcelas futuras.')}
     </section>${cardStatementPanel()}`;
 }
 function normalizeStatementText(value) {
@@ -632,6 +656,8 @@ function statementMoney(value) {
 }
 function statementKind(value,amount,source='csv') {
   const type=normalizeStatementText(value);
+  if(type==='c'||type==='cr'||type==='credit') return 'credit';
+  if(type==='d'||type==='db'||type==='debit') return 'expense';
   if(/estorno|reembolso|devolucao|credito|refund|payment|pagamento/.test(type)) return 'credit';
   if(/debito|debit|compra|purchase|despesa|charge/.test(type)) return 'expense';
   return source==='ofx'?(amount<0?'expense':'credit'):(amount<0?'credit':'expense');
@@ -665,16 +691,18 @@ function parseCardStatement(text,fileName) {
       entries.push({date,description,amount:Math.abs(rawAmount),kind:statementKind(tag('TRNTYPE'),rawAmount,'ofx')});
     }
   } else {
-    const sample=content.split(/\r?\n/,1)[0]||'';
+    const sample=content.split(/\r?\n/).slice(0,10).join('\n');
     const delimiters=[',',';','\t'];
     const delimiter=delimiters.sort((a,b)=>sample.split(b).length-sample.split(a).length)[0];
     const rows=parseCsvRows(content,delimiter);
     if(rows.length<2) throw new Error('O CSV precisa ter cabeçalho e pelo menos uma linha de movimentação.');
-    const headers=rows[0].map(normalizeStatementText);
+    const headerIndex=rows.findIndex((row,index)=>index<10&&row.some((cell)=>/data|date/i.test(normalizeStatementText(cell)))&&row.some((cell)=>/descricao|description|estabelecimento|merchant|historico|lancamento/i.test(normalizeStatementText(cell)))&&row.some((cell)=>/valor|amount|value|debito|debit|credito|credit/i.test(normalizeStatementText(cell))));
+    if(headerIndex<0) throw new Error('Não encontrei o cabeçalho de data e descrição no CSV.');
+    const headers=rows[headerIndex].map(normalizeStatementText);
     const find=(pattern)=>headers.findIndex((header)=>pattern.test(header));
     const dateIndex=find(/(^| )(data|date|dt)($| )/);
     const descriptionIndex=find(/descricao|description|estabelecimento|merchant|historico|lancamento|detalhe/);
-    const typeIndex=find(/(^| )(tipo|type|natureza|operacao|operation)($| )/);
+    const typeIndex=find(/(^| )(tipo|type|natureza|operacao|operation|entrada|saida)($| )/);
     const debitIndex=find(/(^| )(debito|debit|saida|despesa)($| )/);
     const creditIndex=find(/(^| )(credito|credit|entrada)($| )/);
     let amountIndex=find(/valor|amount|value|total/);
@@ -682,7 +710,7 @@ function parseCardStatement(text,fileName) {
     if(dateIndex<0||descriptionIndex<0||(amountIndex<0&&debitIndex<0&&creditIndex<0)) {
       throw new Error('Não identifiquei as colunas. O CSV precisa ter data, descrição e valor (ou débito/crédito).');
     }
-    for(const row of rows.slice(1)) {
+    for(const row of rows.slice(headerIndex+1)) {
       const date=statementDate(row[dateIndex]);
       const description=String(row[descriptionIndex]||'').trim();
       if(!date||!description) continue;
@@ -706,22 +734,42 @@ function parseCardStatement(text,fileName) {
 }
 async function loadCardStatement(file) {
   if(!file) return;
-  state.statementPreview=null; state.statementError=''; render();
+  state.statementError=''; render();
   try {
     if(file.size>10*1024*1024) throw new Error('O arquivo deve ter até 10 MB.');
+    const cardId=$('#statement-card')?.value||state.statementCardId;
+    const card=all('cartao').find((entry)=>entry.id===cardId);
+    if(!card||!Number.isInteger(Number(card.billingDay))||Number(card.billingDay)<1||Number(card.billingDay)>31) throw new Error('Edite o cartão e informe o dia de cobrança antes de importar o extrato.');
     const buffer=await file.arrayBuffer();
     let content=new TextDecoder('utf-8').decode(buffer);
     if(content.includes('\uFFFD')) content=new TextDecoder('windows-1252').decode(buffer);
     state.statementPreview=parseCardStatement(content,file.name);
+    state.statementPreview.cardId=cardId;
+    state.statementCardId=cardId;
+    persistCardStatement();
   } catch(error) { state.statementError=error.message||'Não foi possível ler este arquivo.'; }
   render();
 }
+function persistCardStatement() {
+  if(!localAccount||state.demo) return;
+  const store=readLocal();
+  store.accounts||={};
+  if(state.statementPreview) localAccount.cardStatement=state.statementPreview;
+  else delete localAccount.cardStatement;
+  store.accounts[localAccount.email]=localAccount;
+  writeLocal(store);
+}
 function cardStatementPanel() {
   const preview=state.statementPreview;
+  const cards=all('cartao');
+  const eligibleCards=cards.filter((card)=>Number.isInteger(Number(card.billingDay))&&Number(card.billingDay)>=1&&Number(card.billingDay)<=31);
+  const selectedCard=eligibleCards.some((card)=>card.id===preview?.cardId)?preview.cardId:eligibleCards.some((card)=>card.id===state.statementCardId)?state.statementCardId:eligibleCards[0]?.id||'';
   const visible=preview?.entries.slice(0,250)||[];
-  return `<section class="card panel">${panelHead('Ler extrato do cartão','Importe um CSV ou OFX para consultar as movimentações e o total da fatura.')}
-    ${field('Arquivo do extrato (CSV ou OFX)','<input id="statement-file" type="file" accept=".csv,.ofx,.qfx,.txt,text/csv,application/x-ofx">','full')}
-    <p class="help">Leitura somente no navegador. O extrato não é enviado nem salvo, não altera limites, lançamentos ou relatórios e desaparece ao recarregar a página. Importar outro arquivo substitui esta leitura.</p>
+  const storageNote=state.demo?'Na demonstração, a leitura fica temporária nesta sessão.': 'As movimentações reconhecidas ficam salvas somente no perfil deste navegador para aparecer nos relatórios e na projeção.';
+  return `<section class="card panel">${panelHead('Ler extrato do cartão','Importe um CSV ou OFX para consultar as movimentações e atualizar os relatórios.')}
+    ${eligibleCards.length?field('Cartão do extrato',`<select id="statement-card">${eligibleCards.map((card)=>`<option value="${escape(card.id)}" ${card.id===selectedCard?'selected':''}>${escape(card.name)} · cobrança dia ${card.billingDay}</option>`).join('')}</select>`,'full'):empty(cards.length?'Edite um cartão e informe o dia de cobrança para importar um extrato.':'Cadastre primeiro um cartão e informe o dia de cobrança para importar um extrato.')}
+    ${field('Arquivo do extrato (CSV ou OFX)',`<input id="statement-file" type="file" accept=".csv,.ofx,.qfx,.txt,text/csv,application/x-ofx" ${eligibleCards.length?'':'disabled'}>`,'full')}
+    <p class="help">O arquivo original não é enviado nem salvo. ${storageNote} Compras e créditos reconhecidos entram nos relatórios e na projeção na data de cobrança. A leitura não cria lançamentos editáveis. Evite cadastrar manualmente as mesmas compras para não contar em dobro; importar outro extrato substitui o atual.</p>
     ${state.statementError?`<p class="error" role="alert">${escape(state.statementError)}</p>`:''}
     ${preview?`<div class="statement-preview"><div class="panel-head"><div><h3>${escape(preview.fileName)}</h3><p class="muted small">${preview.entries.length} movimentações reconhecidas</p></div>${btn('Limpar leitura','clear-statement','delete')}</div>
       <div class="stats"><article class="card stat"><span class="stat-label">Despesas</span><strong class="stat-value negative">${expenseMoney(preview.expenses)}</strong></article><article class="card stat"><span class="stat-label">Créditos e estornos</span><strong class="stat-value positive">${brl.format(preview.credits)}</strong></article><article class="card stat"><span class="stat-label">Gasto líquido</span><strong class="stat-value ${preview.net>0?'negative':preview.net<0?'positive':''}">${preview.net>0?expenseMoney(preview.net):brl.format(Math.abs(preview.net))}</strong></article></div>
@@ -735,6 +783,8 @@ function cardDialog(item={}) {
     ${field('Nome para identificar','<input name="name" maxlength="60" required placeholder="Ex. Cartão principal" value="'+escape(item.name||'')+'">','full')}
     ${field('Final do cartão','<input name="lastFour" inputmode="numeric" pattern="[0-9]{4}" minlength="4" maxlength="4" required placeholder="1234" value="'+escape(item.lastFour||'')+'">')}
     ${field('Limite (R$)',moneyInput('limit',item.limit,0))}
+    ${field('Dia de cobrança','<input name="billingDay" type="number" min="1" max="31" step="1" required placeholder="Ex. 10" value="'+escape(item.billingDay??'')+'">')}
+    <p class="help full">As compras entram no saldo fixo na próxima cobrança no dia escolhido. Sem a data de fechamento da fatura, o app usa o próximo dia de cobrança igual ou posterior à compra.</p>
     <label class="check full"><input type="checkbox" name="active" ${item.active===false?'':'checked'}> Cartão disponível para novos lançamentos</label>
     <p class="help full">Para sua segurança, informe somente os quatro últimos dígitos. O número completo não é armazenado.</p>
     </div><p class="error" role="alert"></p><div class="form-actions">${btn('Cancelar','close')}<button class="btn primary">Salvar cartão</button></div></form>`);
@@ -983,9 +1033,9 @@ function transactionDialog(item = {}) {
       ${cards.length?`<label class="check full"><input type="checkbox" id="credit-card" name="creditCard" ${creditCard?'checked':''}> Despesa no cartão de crédito</label>`:''}
       ${!cards.length?`<p class="help full">Para lançar uma compra no cartão, <a href="#cartoes">cadastre um cartão</a> primeiro.</p>`:''}
       <div id="installment-fields" class="full installment-fields" ${creditCard?'':'hidden'}>
-        ${cards.length?field('Cartão',`<select name="cardId" ${creditCard?'required':''}>${cards.map((card)=>`<option value="${escape(card.id)}" ${card.id===selectedCard?'selected':''}>${escape(card.name)} · final ${escape(card.lastFour)} · limite ${brl.format(card.limit)}</option>`).join('')}</select>`):''}
+        ${cards.length?field('Cartão',`<select name="cardId" ${creditCard?'required':''}>${cards.map((card)=>`<option value="${escape(card.id)}" ${card.id===selectedCard?'selected':''}>${escape(card.name)} · cobrança dia ${Number(card.billingDay)||'não definido'} · final ${escape(card.lastFour)}</option>`).join('')}</select>`):''}
         ${field('Dividir em quantas parcelas?',`<input type="number" name="installments" min="1" max="600" step="1" value="${installments}" required>`)}
-        <p class="help">A data acima será a primeira parcela. As demais entram nos meses seguintes; a última ajusta eventuais centavos.</p>
+        <p class="help" id="card-charge-hint">A primeira cobrança ocorre no próximo dia de cobrança igual ou posterior à compra. A última parcela ajusta eventuais centavos.</p>
       </div>
       <div class="full" id="category-field" ${creditCard?'hidden':''}>${field('Categoria',`<input name="category" list="category-list" maxlength="50" ${creditCard?'':'required'} value="${escape(category)}"><datalist id="category-list">${options(extraCategories,'')}</datalist>`)}</div>
       ${benefits.length?`<label class="check full" id="benefit-source-option"><input type="checkbox" id="use-benefit" name="useBenefit" ${selectedBenefit?'checked':''}> Retirar saldo de benefícios</label><div id="benefit-area-field" class="full" ${selectedBenefit?'':'hidden'}>${field('Benefício',`<select name="benefitArea">${benefits.map((entry)=>`<option value="${escape(entry.name)}" ${entry===selectedBenefit?'selected':''}>${escape(entry.name)} · saldo ${brl.format(balanceByArea(entry.name))}</option>`).join('')}</select>`)}</div>`:''}
@@ -993,6 +1043,7 @@ function transactionDialog(item = {}) {
     </div><div id="saved-salary-detail" class="help">${salaryConfig?'': ''}</div><p class="error" role="alert"></p>
     <div class="form-actions">${btn('Cancelar','close')}<button class="btn primary">${icon('save')} Salvar lançamento</button></div>
     </form>`);
+  if(creditCard) updateCardChargeHint();
 }
 function deletionDialog(type, id) {
   const item = all(type).find((entry) => entry.id === id);
@@ -1067,7 +1118,7 @@ const handlers = {
   add: () => transactionDialog(),
   'add-card': () => cardDialog(),
   'edit-card': (node) => { const card=all('cartao').find((item)=>item.id===node.dataset.id); if(card) cardDialog(card); },
-  'clear-statement': () => { state.statementPreview=null; state.statementError=''; render(); },
+  'clear-statement': () => { state.statementPreview=null; state.statementError=''; persistCardStatement(); render(); },
   'add-day': () => transactionDialog({date:state.day}),
   'manage-areas': () => areasDialog(),
   'edit-tx': (node) => transactionDialog(all('movimento').find((item) => item.id===node.dataset.id)),
@@ -1146,6 +1197,13 @@ $('#menu').addEventListener('click',() => {
 document.addEventListener('change',(event) => {
   const { id,value } = event.target;
   if(id==='statement-file') { void loadCardStatement(event.target.files?.[0]); return; }
+  if(id==='statement-card') {
+    state.statementCardId=value;
+    if(state.statementPreview) { state.statementPreview.cardId=value; persistCardStatement(); }
+    render();
+    return;
+  }
+  if(event.target.closest('#tx-form')&&(event.target.name==='date'||event.target.name==='cardId')) updateCardChargeHint();
   if(event.target.matches('[data-benefit-mode]')) {
     const hint=event.target.closest('.benefit')?.querySelector('.benefit-calculation-hint');
     if(hint) hint.textContent=value==='daily'?'Valor diário × dias úteis do mês (segunda a sexta).':'Informe o total recebido no mês.';
@@ -1203,6 +1261,7 @@ document.addEventListener('change',(event) => {
     $('#tx-form').elements.category.required=!event.target.checked;
     const selector=$('#tx-form').elements.cardId;
     if(selector) selector.required=event.target.checked;
+    if(event.target.checked) updateCardChargeHint();
   }
   if (id==='use-benefit') {
     if(event.target.checked&&$('#credit-card')) { $('#credit-card').checked=false; $('#installment-fields').hidden=true; }
@@ -1259,7 +1318,7 @@ document.addEventListener('submit',async (event) => {
       }
       writeLocal(store);
       sessionStorage.setItem('bolso-current-account',email);
-      state.statementPreview=null; state.statementError='';
+      state.statementPreview=localAccount.cardStatement||null; state.statementError=''; state.statementCardId=state.statementPreview?.cardId||'';
       accountRecords = localAccount.records || [];
       state.records = accountRecords;
       ensureAreas();
@@ -1320,6 +1379,7 @@ document.addEventListener('submit',async (event) => {
           const previous=all('movimento').find((entry)=>entry.id===form.dataset.id);
           const card=all('cartao').find((entry)=>entry.id===transaction.cardId&&(entry.active!==false||previous?.cardId===entry.id));
           if(!card) throw new Error('Selecione um cartão ativo.');
+          if(!Number.isInteger(Number(card.billingDay))||Number(card.billingDay)<1||Number(card.billingDay)>31) throw new Error('Edite o cartão e informe o dia de cobrança antes de lançar a compra.');
           for(const installment of cardInstallments({...transaction,id:form.dataset.id||'novo-lancamento'})) {
             const month=monthOf(installment.date);
             const committed=cardMonthUsage(card.id,month,form.dataset.id);
@@ -1346,7 +1406,9 @@ document.addEventListener('submit',async (event) => {
       const values=new FormData(form);
       const lastFour=String(values.get('lastFour')||'').trim();
       if(!/^\d{4}$/.test(lastFour)) throw new Error('Informe somente os quatro últimos dígitos do cartão.');
-      await save('cartao',form.dataset.id||uid(),{name:String(values.get('name')||'').trim(),lastFour,limit:Number(values.get('limit')),active:values.has('active')});
+      const billingDay=Number(values.get('billingDay'));
+      if(!Number.isInteger(billingDay)||billingDay<1||billingDay>31) throw new Error('Informe o dia de cobrança entre 1 e 31.');
+      await save('cartao',form.dataset.id||uid(),{name:String(values.get('name')||'').trim(),lastFour,limit:Number(values.get('limit')),billingDay,active:values.has('active')});
       dialog.close(); toast('Cartão salvo.');
     }
     if (form.id === 'invest-form') {
@@ -1388,6 +1450,10 @@ window.addEventListener('hashchange',nav);
   const store = readLocal();
   const sessionEmail = sessionStorage.getItem('bolso-current-account');
   localAccount = sessionEmail ? store.accounts?.[sessionEmail] || null : null;
+  if(localAccount&&!new URL(location.href).searchParams.has('demo')) {
+    state.statementPreview=localAccount.cardStatement||null;
+    state.statementCardId=state.statementPreview?.cardId||'';
+  }
   if (localAccount) accountRecords = localAccount.records || [];
   state.demo = new URL(location.href).searchParams.get('demo') === '1';
   state.records = state.demo ? samples : localAccount ? accountRecords : [];
