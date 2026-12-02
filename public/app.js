@@ -497,6 +497,26 @@ function fifthBusinessDay(year, monthIndex) {
     date.setUTCDate(date.getUTCDate()+1);
   }
 }
+function stockQuoteLookupPanel() {
+  return `<section class="stock-lookup" id="stock-lookup">
+    <div><h3>Consultar no Google Finance</h3><p class="muted small">Veja a cotação informativa da ação na B3.</p></div>
+    <div class="controls">${field('Código da ação',`<input id="stock-ticker" maxlength="6" placeholder="Ex.: PETR4" autocomplete="off" aria-describedby="stock-quote-help">`)}<div id="stock-quote-link"><span class="muted small">Digite um código, como PETR4.</span></div></div>
+    <p class="help" id="stock-quote-help">A consulta abre o Google Finance em outra guia. Cotações da B3 podem ter atraso de 15 minutos e não são importadas automaticamente para a simulação.</p>
+  </section>`;
+}
+function updateStockQuoteLink() {
+  const input=$('#stock-ticker');
+  const container=$('#stock-quote-link');
+  if(!input||!container) return;
+  const ticker=input.value.trim().toUpperCase();
+  input.value=input.value.toUpperCase();
+  if(!/^[A-Z0-9]{4,6}$/.test(ticker)) {
+    container.innerHTML='<span class="muted small">Digite um código válido, como PETR4.</span>';
+    return;
+  }
+  const url=`https://www.google.com/finance/quote/${encodeURIComponent(ticker)}:BVMF`;
+  container.innerHTML=`<a class="btn secondary" href="${url}" target="_blank" rel="noopener noreferrer">${icon('open_in_new')} Abrir cotação</a>`;
+}
 function investmentPage() {
   const chosen = all('investimento').find((item) => item.id === state.invest) || investmentDefaults;
   const mode=chosen.contributionMode||(chosen.monthly>0?'monthly':'single');
@@ -516,6 +536,7 @@ function investmentPage() {
           ${field('Simulação para',`<select name="taxMode"><option value="bruta" ${chosen.taxMode!=='liquida'?'selected':''}>Projeção bruta</option><option value="liquida" ${chosen.taxMode==='liquida'?'selected':''}>Projeção líquida estimada</option></select>`)}
         </div>
         <p class="help" id="invest-help">${chosen.product==='CDI'?`Ex.: 110% do CDI. Referência: ${CDI_ANNUAL_RATE.toLocaleString('pt-BR')}% a.a. em ${CDI_REFERENCE_DATE} (<a href="https://arquivos.b3.com.br/bdi/download/bdi/2026-11-27/BDI_02_20261127.pdf" target="_blank" rel="noopener">boletim B3</a>).`:'Use uma taxa anual efetiva. Projeções são estimativas e não garantem rentabilidade.'}</p>
+        ${chosen.product==='Ações'?stockQuoteLookupPanel():''}
         <p class="help">Aportes mensais são debitados da conta principal na data escolhida e aparecem na projeção dos relatórios.</p>
         <div class="form-actions">${state.invest ? btn('Novo cenário','new-invest','add') : ''}<button class="btn primary">${icon('save')} Salvar cenário</button></div>
         <p class="error" id="invest-error" role="alert"></p></form>
@@ -1010,6 +1031,9 @@ document.addEventListener('change',(event) => {
     if(label) label.childNodes[0].textContent=value==='CDI'?'Percentual do CDI (%)':'Rentabilidade anual (%)';
     if(rate) rate.value=value==='CDI'?'100':'8';
     $('#invest-help').innerHTML=value==='CDI'?`Ex.: 110% do CDI. Referência: ${CDI_ANNUAL_RATE.toLocaleString('pt-BR')}% a.a. em ${CDI_REFERENCE_DATE} (<a href="https://arquivos.b3.com.br/bdi/download/bdi/2026-11-27/BDI_02_20261127.pdf" target="_blank" rel="noopener">boletim B3</a>).`:'Use uma taxa anual efetiva. Projeções são estimativas; impostos, taxas e inflação podem alterar o resultado.';
+    const lookup=$('#stock-lookup');
+    if(value==='Ações'&&!lookup) $('#invest-help').insertAdjacentHTML('afterend',stockQuoteLookupPanel());
+    else if(value!=='Ações') lookup?.remove();
   }
   if (event.target.closest('#invest-form')) investmentResult();
   if (event.target.hasAttribute('data-area-visible')) {
@@ -1081,6 +1105,7 @@ document.addEventListener('change',(event) => {
 document.addEventListener('input',(event) => {
   if (event.target.closest('#salary-form')) salaryResult();
   if (event.target.closest('#invest-form')) investmentResult();
+  if (event.target.id==='stock-ticker') updateStockQuoteLink();
 });
 document.addEventListener('submit',async (event) => {
   const form=event.target;
