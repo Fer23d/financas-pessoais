@@ -645,7 +645,7 @@ function statementDate(value) {
   return match?`${match[3]}-${match[2]}-${match[1]}`:'';
 }
 function statementMoney(value) {
-  let raw=String(value||'').trim().replace(/R\$|\s/g,'');
+  let raw=String(value||'').trim().replace(/[−–]/g,'-').replace(/R\$|\s/g,'');
   if(!raw) return NaN;
   const parentheses=raw.startsWith('(')&&raw.endsWith(')');
   raw=raw.replace(/[()]/g,'');
@@ -676,6 +676,13 @@ function parseCsvRows(text,delimiter) {
   }
   row.push(cell); if(row.some((item)=>item.trim())) rows.push(row);
   return rows;
+}
+function createStatementPreview(entries,fileName) {
+  if(!entries.length) throw new Error('Não encontrei compras legíveis nesse arquivo. Confira se ele é um CSV, OFX ou PDF com texto selecionável.');
+  entries.sort((a,b)=>b.date.localeCompare(a.date));
+  const expenses=round(entries.filter((item)=>item.kind==='expense').reduce((total,item)=>total+item.amount,0));
+  const credits=round(entries.filter((item)=>item.kind==='credit').reduce((total,item)=>total+item.amount,0));
+  return {fileName,entries,expenses,credits,net:round(expenses-credits),importedAt:new Date().toISOString()};
 }
 function parseCardStatement(text,fileName) {
   const content=String(text||'').replace(/^\uFEFF/,'');
@@ -726,11 +733,64 @@ function parseCardStatement(text,fileName) {
       entries.push({date,description,amount:Math.abs(rawAmount),kind:statementKind(row[typeIndex],rawAmount)});
     }
   }
-  if(!entries.length) throw new Error('Não encontrei compras legíveis nesse arquivo. Confira se ele é um extrato CSV ou OFX.');
-  entries.sort((a,b)=>b.date.localeCompare(a.date));
-  const expenses=round(entries.filter((item)=>item.kind==='expense').reduce((total,item)=>total+item.amount,0));
-  const credits=round(entries.filter((item)=>item.kind==='credit').reduce((total,item)=>total+item.amount,0));
-  return {fileName,entries,expenses,credits,net:round(expenses-credits),importedAt:new Date().toISOString()};
+  return createStatementPreview(entries,fileName);
+}
+function pdfStatementDate(value,defaultYear) {
+  const parsed=statementDate(value);
+  if(parsed) return parsed;
+  const match=String(value||'').match(/^(\d{2})[/.\-](\d{2})(?:[/.\-](\d{2}|\d{4}))?$/);
+  if(!match) return '';
+  const year=match[3]?(match[3].length===2?2000+Number(match[3]):Number(match[3])):defaultYear;
+  return `${year}-${match[2]}-${match[1]}`;
+}
+const PDFJS_VERSION='6.5.438';
+const PDFJS_CDN=`https://cdn.jsdelivr.net/npm/pdfjs-dist@${PDFJS_VERSION}/build/`;
+let pdfjsPromise;
+async function parsePdfCardStatement(file) {
+  try {
+    pdfjsPromise ||= import(`${PDFJS_CDN}pdf.mjs`);
+    const pdfjs=await pdfjsPromise;
+    pdfjs.GlobalWorkerOptions.workerSrc=`${PDFJS_CDN}pdf.worker.mjs`;
+    const pdfDocument=await pdfjs.getDocument({data:new Uint8Array(await file.arrayBuffer())}).promise;
+    if(pdfDocument.numPages>100) throw new Error('O PDF pode ter no máximo 100 páginas.');
+    const lines=[];
+    for(let number=1;number<=pdfDocument.numPages;number++) {
+      const page=await pdfDocument.getPage(number);
+      const content=await page.getTextContent();
+      const items=content.items.filter((item)=>item.str?.trim()).map((item)=>({text:item.str.trim(),x:item.transform?.[4]||0,y:item.transform?.[5]||0})).sort((a,b)=>b.y-a.y||a.x-b.x);
+      let row=null;
+      for(const item of items) {
+        if(!row||Math.abs(row.y-item.y)>3) { row={y:item.y,items:[item.text]}; lines.push(row); }
+        else row.items.push(item.text);
+      }
+    }
+    const text=lines.map((row)=>row.items.join(' ')).join('\n');
+    const yearText=[...text.matchAll(/\b(20\d{2})\b/g)].map((match)=>Number(match[1]));
+    const defaultYear=yearText[0]||Number(today.slice(0,4));
+    const entries=[];
+    for(const line of lines.map((row)=>row.items.join(' ').replace(/\s+/g,' ').trim())) {
+      const dateMatch=line.match(/\b(\d{2}[/.\-]\d{2}(?:[/.\-]\d{2,4})?|\d{4}-\d{2}-\d{2})\b/);
+      if(!dateMatch) continue;
+      const rawDate=dateMatch[1];
+      const date=pdfStatementDate(rawDate,defaultYear);
+      if(!date) continue;
+      const amounts=[...line.matchAll(/(?:(?:R\$\s*[-−]?\s*)|(?:[-−]\s*R\$\s*)|[-−]\s*)?\(?\d+(?:\.\d{3})*(?:[,.]\d{2})?\)?/g)];
+      const amountMatch=amounts.reverse().find((match)=>/[,.]\d{2}\)?$/.test(match[0])||/R\$/i.test(match[0]));
+      if(!amountMatch) continue;
+      const amount=statementMoney(amountMatch[0]);
+      if(!Number.isFinite(amount)||amount===0) continue;
+      const description=line.slice(dateMatch.index+dateMatch[0].length,amountMatch.index).replace(/^[\s:|·\-–]+|[\s|·\-–]+$/g,'').trim();
+      const normalized=normalizeStatementText(description);
+      if(!description||/^(total|subtotal|saldo|vencimento|limite|encargos|resumo|fatura)$/.test(normalized)) continue;
+      entries.push({date,description,amount:Math.abs(amount),kind:statementKind(line,amount)});
+    }
+    if(!entries.length) throw new Error('Não encontrei movimentações no PDF. Se ele for digitalizado como imagem, use um extrato CSV/OFX; PDFs de imagem ainda precisam de OCR.');
+    return createStatementPreview(entries,file.name);
+  } catch(error) {
+    pdfjsPromise=null;
+    if(error.message?.includes('PDF')||error.message?.includes('O arquivo')) throw error;
+    throw new Error('Não consegui ler o PDF. Confira se o arquivo está válido e se há conexão para carregar o leitor.');
+  }
 }
 async function loadCardStatement(file) {
   if(!file) return;
@@ -740,10 +800,14 @@ async function loadCardStatement(file) {
     const cardId=$('#statement-card')?.value||state.statementCardId;
     const card=all('cartao').find((entry)=>entry.id===cardId);
     if(!card||!Number.isInteger(Number(card.billingDay))||Number(card.billingDay)<1||Number(card.billingDay)>31) throw new Error('Edite o cartão e informe o dia de cobrança antes de importar o extrato.');
-    const buffer=await file.arrayBuffer();
-    let content=new TextDecoder('utf-8').decode(buffer);
-    if(content.includes('\uFFFD')) content=new TextDecoder('windows-1252').decode(buffer);
-    state.statementPreview=parseCardStatement(content,file.name);
+    const isPdf=file.type==='application/pdf'||file.name.toLowerCase().endsWith('.pdf');
+    if(isPdf) state.statementPreview=await parsePdfCardStatement(file);
+    else {
+      const buffer=await file.arrayBuffer();
+      let content=new TextDecoder('utf-8').decode(buffer);
+      if(content.includes('\uFFFD')) content=new TextDecoder('windows-1252').decode(buffer);
+      state.statementPreview=parseCardStatement(content,file.name);
+    }
     state.statementPreview.cardId=cardId;
     state.statementCardId=cardId;
     persistCardStatement();
@@ -766,10 +830,10 @@ function cardStatementPanel() {
   const selectedCard=eligibleCards.some((card)=>card.id===preview?.cardId)?preview.cardId:eligibleCards.some((card)=>card.id===state.statementCardId)?state.statementCardId:eligibleCards[0]?.id||'';
   const visible=preview?.entries.slice(0,250)||[];
   const storageNote=state.demo?'Na demonstração, a leitura fica temporária nesta sessão.': 'As movimentações reconhecidas ficam salvas somente no perfil deste navegador para aparecer nos relatórios e na projeção.';
-  return `<section class="card panel">${panelHead('Ler extrato do cartão','Importe um CSV ou OFX para consultar as movimentações e atualizar os relatórios.')}
+  return `<section class="card panel">${panelHead('Ler extrato do cartão','Importe CSV, OFX ou PDF para consultar as movimentações e atualizar os relatórios.')}
     ${eligibleCards.length?field('Cartão do extrato',`<select id="statement-card">${eligibleCards.map((card)=>`<option value="${escape(card.id)}" ${card.id===selectedCard?'selected':''}>${escape(card.name)} · cobrança dia ${card.billingDay}</option>`).join('')}</select>`,'full'):empty(cards.length?'Edite um cartão e informe o dia de cobrança para importar um extrato.':'Cadastre primeiro um cartão e informe o dia de cobrança para importar um extrato.')}
-    ${field('Arquivo do extrato (CSV ou OFX)',`<input id="statement-file" type="file" accept=".csv,.ofx,.qfx,.txt,text/csv,application/x-ofx" ${eligibleCards.length?'':'disabled'}>`,'full')}
-    <p class="help">O arquivo original não é enviado nem salvo. ${storageNote} Compras e créditos reconhecidos entram nos relatórios e na projeção na data de cobrança. A leitura não cria lançamentos editáveis. Evite cadastrar manualmente as mesmas compras para não contar em dobro; importar outro extrato substitui o atual.</p>
+    ${field('Arquivo do extrato (CSV, OFX ou PDF)',`<input id="statement-file" type="file" accept=".csv,.ofx,.qfx,.txt,.pdf,text/csv,application/x-ofx,application/pdf" ${eligibleCards.length?'':'disabled'}>`,'full')}
+    <p class="help">O arquivo original não é enviado nem salvo. ${storageNote} Compras e créditos reconhecidos entram nos relatórios e na projeção na data de cobrança. PDF digitalizado como imagem não tem texto para extrair e ainda exige OCR. A leitura não cria lançamentos editáveis. Evite cadastrar manualmente as mesmas compras para não contar em dobro; importar outro extrato substitui o atual.</p>
     ${state.statementError?`<p class="error" role="alert">${escape(state.statementError)}</p>`:''}
     ${preview?`<div class="statement-preview"><div class="panel-head"><div><h3>${escape(preview.fileName)}</h3><p class="muted small">${preview.entries.length} movimentações reconhecidas</p></div>${btn('Limpar leitura','clear-statement','delete')}</div>
       <div class="stats"><article class="card stat"><span class="stat-label">Despesas</span><strong class="stat-value negative">${expenseMoney(preview.expenses)}</strong></article><article class="card stat"><span class="stat-label">Créditos e estornos</span><strong class="stat-value positive">${brl.format(preview.credits)}</strong></article><article class="card stat"><span class="stat-label">Gasto líquido</span><strong class="stat-value ${preview.net>0?'negative':preview.net<0?'positive':''}">${preview.net>0?expenseMoney(preview.net):brl.format(Math.abs(preview.net))}</strong></article></div>
