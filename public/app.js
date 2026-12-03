@@ -745,12 +745,18 @@ function pdfStatementDate(value,defaultYear) {
 }
 function statementCardLastFour(line) {
   if(!normalizeStatementText(line).includes('cartao')) return '';
-  return maskedCardEnding(line)||line.match(/\b(?:final|ending)\s*[:#-]?\s*(\d{4})\s*$/i)?.[1]||line.match(/(\d{4})\s*$/)?.[1]||'';
+  const masked=maskedCardEnding(line);
+  if(masked) return masked;
+  const marker=line.search(/cart[aã]o/i);
+  const afterMarker=line.slice(marker);
+  const explicit=afterMarker.match(/\b(?:final|ending)\s*[:#-]?\s*(\d{4})\b/i);
+  if(explicit) return explicit[1];
+  return afterMarker.match(/\b(\d{4})\b/g)?.at(-1)||'';
 }
 function maskedCardEnding(text) {
-  const masked=text.match(/\b\d{4}\s+(?:[xX*•]\s*){8,}(\d{4})\b/);
+  const masked=text.match(/\b\d{4}\s+(?:[xX*•][\s.,\-]*){8,}(\d{4})\b/);
   if(masked) return masked[1];
-  return text.match(/\b(?:[xX*•]\s*){8,}(\d{4})\b/)?.[1]||'';
+  return text.match(/\b(?:[xX*•][\s.,\-]*){8,}(\d{4})\b/)?.[1]||'';
 }
 const PDFJS_VERSION='6.5.438';
 const PDFJS_CDN=`https://cdn.jsdelivr.net/npm/pdfjs-dist@${PDFJS_VERSION}/build/`;
@@ -778,13 +784,13 @@ async function parsePdfCardStatement(file) {
     const defaultYear=yearText[0]||Number(today.slice(0,4));
     const entries=[];
     const detectedCardFinals=new Set();
-    for(const match of text.matchAll(/\b\d{4}\s+(?:[xX*•]\s*){8,}(\d{4})\b/g)) detectedCardFinals.add(match[1]);
+    for(const match of text.matchAll(/\b\d{4}\s+(?:[xX*•][\s.,\-]*){8,}(\d{4})\b/g)) detectedCardFinals.add(match[1]);
     const lineTexts=lines.map((row)=>row.items.join(' ').replace(/\s+/g,' ').trim());
     let activeCardLastFour='';
     for(let index=0;index<lineTexts.length;index++) {
       const line=lineTexts[index];
       const neighborhood=[lineTexts[index-1]||'',line,lineTexts[index+1]||''].join(' ');
-      const cardLastFour=statementCardLastFour(line)||(/cartao/i.test(normalizeStatementText(neighborhood))?maskedCardEnding(neighborhood):'');
+      const cardLastFour=statementCardLastFour(line)||statementCardLastFour(neighborhood);
       if(cardLastFour) { activeCardLastFour=cardLastFour; detectedCardFinals.add(cardLastFour); }
       const dateMatch=line.match(/\b(\d{2}[/.\-]\d{2}(?:[/.\-]\d{2,4})?|\d{4}-\d{2}-\d{2})\b/);
       if(!dateMatch) continue;
