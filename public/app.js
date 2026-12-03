@@ -117,7 +117,7 @@ function statementTransactions() {
   return (state.statementPreview?.entries||[]).map((entry,index)=>({
     type:'movimento',id:`extrato-${state.statementPreview.cardId}-${index}`,date:entry.date,name:entry.description,amount:entry.amount,
     category:entry.kind==='expense'?'Cartão · extrato':'Estorno · extrato',kind:entry.kind==='expense'?'expense':'income',area:'Conta principal',
-    source:'card-statement',cardId:state.statementPreview.cardId,creditCard:true,installments:1,virtual:true,
+    source:'card-statement',cardId:entry.cardId||state.statementPreview.cardId,creditCard:true,installments:1,virtual:true,
   }));
 }
 const allTransactions = () => [...all('movimento'),...plannedInvestmentTransactions(),...statementTransactions()].flatMap(cardInstallments);
@@ -743,6 +743,14 @@ function pdfStatementDate(value,defaultYear) {
   const year=match[3]?(match[3].length===2?2000+Number(match[3]):Number(match[3])):defaultYear;
   return `${year}-${match[2]}-${match[1]}`;
 }
+function statementCardLastFour(line) {
+  if(!normalizeStatementText(line).includes('cartao')) return '';
+  const masked=line.match(/\b\d{4}\s+(?:[xX*•]{3,}\s+){2}(\d{4})\b/);
+  if(masked) return masked[1];
+  const explicit=line.match(/\b(?:final|ending)\s*[:#-]?\s*(\d{4})\s*$/i);
+  if(explicit) return explicit[1];
+  return line.match(/(\d{4})\s*$/)?.[1]||'';
+}
 const PDFJS_VERSION='6.5.438';
 const PDFJS_CDN=`https://cdn.jsdelivr.net/npm/pdfjs-dist@${PDFJS_VERSION}/build/`;
 let pdfjsPromise;
@@ -768,7 +776,11 @@ async function parsePdfCardStatement(file) {
     const yearText=[...text.matchAll(/\b(20\d{2})\b/g)].map((match)=>Number(match[1]));
     const defaultYear=yearText[0]||Number(today.slice(0,4));
     const entries=[];
+    const detectedCardFinals=new Set();
+    let activeCardLastFour='';
     for(const line of lines.map((row)=>row.items.join(' ').replace(/\s+/g,' ').trim())) {
+      const cardLastFour=statementCardLastFour(line);
+      if(cardLastFour) { activeCardLastFour=cardLastFour; detectedCardFinals.add(cardLastFour); }
       const dateMatch=line.match(/\b(\d{2}[/.\-]\d{2}(?:[/.\-]\d{2,4})?|\d{4}-\d{2}-\d{2})\b/);
       if(!dateMatch) continue;
       const rawDate=dateMatch[1];
@@ -782,10 +794,12 @@ async function parsePdfCardStatement(file) {
       const description=line.slice(dateMatch.index+dateMatch[0].length,amountMatch.index).replace(/^[\s:|·\-–]+|[\s|·\-–]+$/g,'').trim();
       const normalized=normalizeStatementText(description);
       if(!description||/^(total|subtotal|saldo|vencimento|limite|encargos|resumo|fatura)$/.test(normalized)) continue;
-      entries.push({date,description,amount:Math.abs(amount),kind:statementKind(line,amount)});
+      entries.push({date,description,amount:Math.abs(amount),kind:statementKind(line,amount),cardLastFour:activeCardLastFour});
     }
     if(!entries.length) throw new Error('Não encontrei movimentações no PDF. Se ele for digitalizado como imagem, use um extrato CSV/OFX; PDFs de imagem ainda precisam de OCR.');
-    return createStatementPreview(entries,file.name);
+    const preview=createStatementPreview(entries,file.name);
+    preview.detectedCardFinals=[...detectedCardFinals];
+    return preview;
   } catch(error) {
     pdfjsPromise=null;
     if(error.message?.includes('PDF')||error.message?.includes('O arquivo')) throw error;
@@ -801,14 +815,35 @@ async function loadCardStatement(file) {
     const card=all('cartao').find((entry)=>entry.id===cardId);
     if(!card||!Number.isInteger(Number(card.billingDay))||Number(card.billingDay)<1||Number(card.billingDay)>31) throw new Error('Edite o cartão e informe o dia de cobrança antes de importar o extrato.');
     const isPdf=file.type==='application/pdf'||file.name.toLowerCase().endsWith('.pdf');
-    if(isPdf) state.statementPreview=await parsePdfCardStatement(file);
+    let preview;
+    if(isPdf) preview=await parsePdfCardStatement(file);
     else {
       const buffer=await file.arrayBuffer();
       let content=new TextDecoder('utf-8').decode(buffer);
       if(content.includes('\uFFFD')) content=new TextDecoder('windows-1252').decode(buffer);
-      state.statementPreview=parseCardStatement(content,file.name);
+      preview=parseCardStatement(content,file.name);
     }
-    state.statementPreview.cardId=cardId;
+    const appCards=all('cartao');
+    const finals=[...new Set(preview.entries.map((entry)=>entry.cardLastFour).filter(Boolean))];
+    for(const final of finals) {
+      const matches=appCards.filter((entry)=>entry.lastFour===final);
+      if(!matches.length) throw new Error(`O PDF contém o cartão final ${final}, mas ele não está cadastrado no app.`);
+      if(matches.length>1) throw new Error(`Há mais de um cartão cadastrado com final ${final}. Deixe cada final único para identificar o extrato.`);
+      const matched=matches[0];
+      if(!Number.isInteger(Number(matched.billingDay))||Number(matched.billingDay)<1||Number(matched.billingDay)>31) throw new Error(`Informe o dia de cobrança do cartão final ${final} antes de importar.`);
+      preview.entries.filter((entry)=>entry.cardLastFour===final).forEach((entry)=>{entry.cardId=matched.id;});
+    }
+    const unmapped=preview.entries.filter((entry)=>!entry.cardId);
+    const detectedFinals=preview.detectedCardFinals||[];
+    if(unmapped.length&&detectedFinals.length>1) throw new Error('O PDF mostra vários cartões, mas não consegui associar todas as compras aos finais. Confira o extrato ou importe um PDF com texto selecionável.');
+    if(unmapped.length&&detectedFinals.length===1) {
+      const matched=appCards.find((entry)=>entry.lastFour===detectedFinals[0]);
+      if(!matched) throw new Error(`Cadastre o cartão com final ${detectedFinals[0]} para importar este extrato.`);
+      unmapped.forEach((entry)=>{entry.cardId=matched.id;});
+    }
+    if(unmapped.length&&detectedFinals.length===0) unmapped.forEach((entry)=>{entry.cardId=cardId;});
+    preview.cardId=cardId;
+    state.statementPreview=preview;
     state.statementCardId=cardId;
     persistCardStatement();
   } catch(error) { state.statementError=error.message||'Não foi possível ler este arquivo.'; }
@@ -831,13 +866,13 @@ function cardStatementPanel() {
   const visible=preview?.entries.slice(0,250)||[];
   const storageNote=state.demo?'Na demonstração, a leitura fica temporária nesta sessão.': 'As movimentações reconhecidas ficam salvas somente no perfil deste navegador para aparecer nos relatórios e na projeção.';
   return `<section class="card panel">${panelHead('Ler extrato do cartão','Importe CSV, OFX ou PDF para consultar as movimentações e atualizar os relatórios.')}
-    ${eligibleCards.length?field('Cartão do extrato',`<select id="statement-card">${eligibleCards.map((card)=>`<option value="${escape(card.id)}" ${card.id===selectedCard?'selected':''}>${escape(card.name)} · cobrança dia ${card.billingDay}</option>`).join('')}</select>`,'full'):empty(cards.length?'Edite um cartão e informe o dia de cobrança para importar um extrato.':'Cadastre primeiro um cartão e informe o dia de cobrança para importar um extrato.')}
+    ${eligibleCards.length?field('Cartão padrão (se o PDF não indicar o final)',`<select id="statement-card">${eligibleCards.map((card)=>`<option value="${escape(card.id)}" ${card.id===selectedCard?'selected':''}>${escape(card.name)} · final ${escape(card.lastFour)} · cobrança dia ${card.billingDay}</option>`).join('')}</select>`,'full'):empty(cards.length?'Edite um cartão e informe o dia de cobrança para importar um extrato.':'Cadastre primeiro um cartão e informe o dia de cobrança para importar um extrato.')}
     ${field('Arquivo do extrato (CSV, OFX ou PDF)',`<input id="statement-file" type="file" accept=".csv,.ofx,.qfx,.txt,.pdf,text/csv,application/x-ofx,application/pdf" ${eligibleCards.length?'':'disabled'}>`,'full')}
-    <p class="help">O arquivo original não é enviado nem salvo. ${storageNote} Compras e créditos reconhecidos entram nos relatórios e na projeção na data de cobrança. PDF digitalizado como imagem não tem texto para extrair e ainda exige OCR. A leitura não cria lançamentos editáveis. Evite cadastrar manualmente as mesmas compras para não contar em dobro; importar outro extrato substitui o atual.</p>
+    <p class="help">O arquivo original não é enviado nem salvo. ${storageNote} Em PDFs, o app compara o final indicado em cada seção com os cartões cadastrados e mostra o cartão associado em cada compra; o cartão padrão só é usado quando o extrato não informa o final. Compras e créditos entram nos relatórios na data de cobrança. PDF digitalizado como imagem ainda exige OCR. Evite cadastrar manualmente as mesmas compras para não contar em dobro; importar outro extrato substitui o atual.</p>
     ${state.statementError?`<p class="error" role="alert">${escape(state.statementError)}</p>`:''}
     ${preview?`<div class="statement-preview"><div class="panel-head"><div><h3>${escape(preview.fileName)}</h3><p class="muted small">${preview.entries.length} movimentações reconhecidas</p></div>${btn('Limpar leitura','clear-statement','delete')}</div>
       <div class="stats"><article class="card stat"><span class="stat-label">Despesas</span><strong class="stat-value negative">${expenseMoney(preview.expenses)}</strong></article><article class="card stat"><span class="stat-label">Créditos e estornos</span><strong class="stat-value positive">${brl.format(preview.credits)}</strong></article><article class="card stat"><span class="stat-label">Gasto líquido</span><strong class="stat-value ${preview.net>0?'negative':preview.net<0?'positive':''}">${preview.net>0?expenseMoney(preview.net):brl.format(Math.abs(preview.net))}</strong></article></div>
-      <div class="table-wrap"><table><thead><tr><th>Data</th><th>Descrição</th><th>Tipo</th><th>Valor</th></tr></thead><tbody>${visible.map((item)=>`<tr><td class="nowrap">${escape(item.date.split('-').reverse().join('/'))}</td><td>${escape(item.description)}</td><td>${item.kind==='expense'?'Despesa':'Crédito/estorno'}</td><td class="nowrap ${item.kind==='expense'?'negative':'positive'}">${item.kind==='expense'?expenseMoney(item.amount):brl.format(item.amount)}</td></tr>`).join('')}</tbody></table></div>
+      <div class="table-wrap"><table><thead><tr><th>Data</th><th>Descrição</th><th>Cartão</th><th>Tipo</th><th>Valor</th></tr></thead><tbody>${visible.map((item)=>`<tr><td class="nowrap">${escape(item.date.split('-').reverse().join('/'))}</td><td>${escape(item.description)}</td><td class="nowrap">${escape(cardLabel(item.cardId||preview.cardId))}</td><td>${item.kind==='expense'?'Despesa':'Crédito/estorno'}</td><td class="nowrap ${item.kind==='expense'?'negative':'positive'}">${item.kind==='expense'?expenseMoney(item.amount):brl.format(item.amount)}</td></tr>`).join('')}</tbody></table></div>
       ${preview.entries.length>visible.length?`<p class="help">Mostrando as ${visible.length} movimentações mais recentes de ${preview.entries.length}; os totais incluem o arquivo todo.</p>`:''}
     </div>`:''}
   </section>`;
