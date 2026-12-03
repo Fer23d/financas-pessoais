@@ -745,8 +745,10 @@ function pdfStatementDate(value,defaultYear) {
 }
 function statementCardLastFour(line) {
   if(!normalizeStatementText(line).includes('cartao')) return '';
-  const masked=line.match(/\b\d{4}\s+(?:[xX*•]{3,}\s+){2}(\d{4})\b/);
-  if(masked) return masked[1];
+  const masked=line.match(/\b\d{4}\s+((?:[xX*•]\s*){8,})(\d{4})\b/);
+  if(masked) return masked[2];
+  const maskedWithoutPrefix=line.match(/\b((?:[xX*•]\s*){8,})(\d{4})\b/);
+  if(maskedWithoutPrefix) return maskedWithoutPrefix[2];
   const explicit=line.match(/\b(?:final|ending)\s*[:#-]?\s*(\d{4})\s*$/i);
   if(explicit) return explicit[1];
   return line.match(/(\d{4})\s*$/)?.[1]||'';
@@ -864,13 +866,14 @@ function cardStatementPanel() {
   const eligibleCards=cards.filter((card)=>Number.isInteger(Number(card.billingDay))&&Number(card.billingDay)>=1&&Number(card.billingDay)<=31);
   const selectedCard=eligibleCards.some((card)=>card.id===preview?.cardId)?preview.cardId:eligibleCards.some((card)=>card.id===state.statementCardId)?state.statementCardId:eligibleCards[0]?.id||'';
   const visible=preview?.entries.slice(0,250)||[];
+  const matchedCards=preview?[...new Set(preview.entries.map((entry)=>entry.cardId||preview.cardId))].map(cardLabel):[];
   const storageNote=state.demo?'Na demonstração, a leitura fica temporária nesta sessão.': 'As movimentações reconhecidas ficam salvas somente no perfil deste navegador para aparecer nos relatórios e na projeção.';
   return `<section class="card panel">${panelHead('Ler extrato do cartão','Importe CSV, OFX ou PDF para consultar as movimentações e atualizar os relatórios.')}
     ${eligibleCards.length?field('Cartão padrão (se o PDF não indicar o final)',`<select id="statement-card">${eligibleCards.map((card)=>`<option value="${escape(card.id)}" ${card.id===selectedCard?'selected':''}>${escape(card.name)} · final ${escape(card.lastFour)} · cobrança dia ${card.billingDay}</option>`).join('')}</select>`,'full'):empty(cards.length?'Edite um cartão e informe o dia de cobrança para importar um extrato.':'Cadastre primeiro um cartão e informe o dia de cobrança para importar um extrato.')}
     ${field('Arquivo do extrato (CSV, OFX ou PDF)',`<input id="statement-file" type="file" accept=".csv,.ofx,.qfx,.txt,.pdf,text/csv,application/x-ofx,application/pdf" ${eligibleCards.length?'':'disabled'}>`,'full')}
     <p class="help">O arquivo original não é enviado nem salvo. ${storageNote} Em PDFs, o app compara o final indicado em cada seção com os cartões cadastrados e mostra o cartão associado em cada compra; o cartão padrão só é usado quando o extrato não informa o final. Compras e créditos entram nos relatórios na data de cobrança. PDF digitalizado como imagem ainda exige OCR. Evite cadastrar manualmente as mesmas compras para não contar em dobro; importar outro extrato substitui o atual.</p>
     ${state.statementError?`<p class="error" role="alert">${escape(state.statementError)}</p>`:''}
-    ${preview?`<div class="statement-preview"><div class="panel-head"><div><h3>${escape(preview.fileName)}</h3><p class="muted small">${preview.entries.length} movimentações reconhecidas</p></div>${btn('Limpar leitura','clear-statement','delete')}</div>
+    ${preview?`<div class="statement-preview"><div class="panel-head"><div><h3>${escape(preview.fileName)}</h3><p class="muted small">${preview.entries.length} movimentações reconhecidas · Cartões identificados: ${escape(matchedCards.join(', '))}</p></div>${btn('Limpar leitura','clear-statement','delete')}</div>
       <div class="stats"><article class="card stat"><span class="stat-label">Despesas</span><strong class="stat-value negative">${expenseMoney(preview.expenses)}</strong></article><article class="card stat"><span class="stat-label">Créditos e estornos</span><strong class="stat-value positive">${brl.format(preview.credits)}</strong></article><article class="card stat"><span class="stat-label">Gasto líquido</span><strong class="stat-value ${preview.net>0?'negative':preview.net<0?'positive':''}">${preview.net>0?expenseMoney(preview.net):brl.format(Math.abs(preview.net))}</strong></article></div>
       <div class="table-wrap"><table><thead><tr><th>Data</th><th>Descrição</th><th>Cartão</th><th>Tipo</th><th>Valor</th></tr></thead><tbody>${visible.map((item)=>`<tr><td class="nowrap">${escape(item.date.split('-').reverse().join('/'))}</td><td>${escape(item.description)}</td><td class="nowrap">${escape(cardLabel(item.cardId||preview.cardId))}</td><td>${item.kind==='expense'?'Despesa':'Crédito/estorno'}</td><td class="nowrap ${item.kind==='expense'?'negative':'positive'}">${item.kind==='expense'?expenseMoney(item.amount):brl.format(item.amount)}</td></tr>`).join('')}</tbody></table></div>
       ${preview.entries.length>visible.length?`<p class="help">Mostrando as ${visible.length} movimentações mais recentes de ${preview.entries.length}; os totais incluem o arquivo todo.</p>`:''}
