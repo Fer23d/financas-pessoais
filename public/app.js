@@ -849,13 +849,13 @@ async function loadCardStatement(file) {
       preview.entries.filter((entry)=>entry.cardLastFour===final).forEach((entry)=>{entry.cardId=matched.id;});
     }
     const unmapped=preview.entries.filter((entry)=>!entry.cardId&&!entry.cardLastFour);
-    if(unmapped.length&&detectedFinals.length>1) throw new Error(`Li os finais ${detectedFinals.join(', ')}, mas não consegui associar todas as compras a eles. Confira se o PDF tem texto selecionável.`);
     if(unmapped.length&&detectedFinals.length===1) {
       const matched=appCards.find((entry)=>entry.lastFour===detectedFinals[0]);
       if(!matched) throw new Error(`Cadastre o cartão com final ${detectedFinals[0]} para importar este extrato.`);
       unmapped.forEach((entry)=>{entry.cardId=matched.id;});
     }
     if(unmapped.length&&detectedFinals.length===0) unmapped.forEach((entry)=>{entry.cardId=cardId;});
+    const skippedUnmappedCount=detectedFinals.length>1?unmapped.length:0;
     const skippedCardFinals=[...new Set(preview.entries.filter((entry)=>entry.cardLastFour&&!entry.cardId).map((entry)=>entry.cardLastFour))];
     preview.entries=preview.entries.filter((entry)=>entry.cardId);
     if(!preview.entries.length) throw new Error(`Não encontrei compras dos cartões cadastrados neste PDF. Finais lidos: ${detectedFinals.join(', ')||'nenhum'}. Confira o final cadastrado e tente novamente.`);
@@ -863,6 +863,7 @@ async function loadCardStatement(file) {
     preview.credits=round(preview.entries.filter((entry)=>entry.kind==='credit').reduce((total,entry)=>total+entry.amount,0));
     preview.net=round(preview.expenses-preview.credits);
     preview.skippedCardFinals=skippedCardFinals;
+    preview.skippedUnmappedCount=skippedUnmappedCount;
     preview.cardId=cardId;
     state.statementPreview=preview;
     state.statementCardId=cardId;
@@ -894,6 +895,7 @@ function cardStatementPanel() {
     ${state.statementError?`<p class="error" role="alert">${escape(state.statementError)}</p>`:''}
     ${preview?`<div class="statement-preview"><div class="panel-head"><div><h3>${escape(preview.fileName)}</h3><p class="muted small">${preview.entries.length} movimentações reconhecidas · Cartões identificados: ${escape(matchedCards.join(', '))}</p></div>${btn('Limpar leitura','clear-statement','delete')}</div>
       ${preview.skippedCardFinals?.length?`<p class="help">Seções ignoradas por não estarem cadastradas no app: finais ${escape(preview.skippedCardFinals.join(', '))}.</p>`:''}
+      ${preview.skippedUnmappedCount?`<p class="help">${preview.skippedUnmappedCount} linha${preview.skippedUnmappedCount===1?'':'s'} sem cartão associado (como resumos e limites) ${preview.skippedUnmappedCount===1?'foi ignorada':'foram ignoradas'} para não atribuir valor ao cartão errado.</p>`:''}
       <div class="stats"><article class="card stat"><span class="stat-label">Despesas</span><strong class="stat-value negative">${expenseMoney(preview.expenses)}</strong></article><article class="card stat"><span class="stat-label">Créditos e estornos</span><strong class="stat-value positive">${brl.format(preview.credits)}</strong></article><article class="card stat"><span class="stat-label">Gasto líquido</span><strong class="stat-value ${preview.net>0?'negative':preview.net<0?'positive':''}">${preview.net>0?expenseMoney(preview.net):brl.format(Math.abs(preview.net))}</strong></article></div>
       <div class="table-wrap"><table><thead><tr><th>Data</th><th>Descrição</th><th>Cartão</th><th>Tipo</th><th>Valor</th></tr></thead><tbody>${visible.map((item)=>`<tr><td class="nowrap">${escape(item.date.split('-').reverse().join('/'))}</td><td>${escape(item.description)}</td><td class="nowrap">${escape(cardLabel(item.cardId||preview.cardId))}</td><td>${item.kind==='expense'?'Despesa':'Crédito/estorno'}</td><td class="nowrap ${item.kind==='expense'?'negative':'positive'}">${item.kind==='expense'?expenseMoney(item.amount):brl.format(item.amount)}</td></tr>`).join('')}</tbody></table></div>
       ${preview.entries.length>visible.length?`<p class="help">Mostrando as ${visible.length} movimentações mais recentes de ${preview.entries.length}; os totais incluem o arquivo todo.</p>`:''}
