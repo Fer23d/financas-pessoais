@@ -848,7 +848,7 @@ async function loadCardStatement(file) {
       if(!Number.isInteger(Number(matched.billingDay))||Number(matched.billingDay)<1||Number(matched.billingDay)>31) throw new Error(`Informe o dia de cobrança do cartão final ${final} antes de importar.`);
       preview.entries.filter((entry)=>entry.cardLastFour===final).forEach((entry)=>{entry.cardId=matched.id;});
     }
-    const unmapped=preview.entries.filter((entry)=>!entry.cardId);
+    const unmapped=preview.entries.filter((entry)=>!entry.cardId&&!entry.cardLastFour);
     if(unmapped.length&&detectedFinals.length>1) throw new Error(`Li os finais ${detectedFinals.join(', ')}, mas não consegui associar todas as compras a eles. Confira se o PDF tem texto selecionável.`);
     if(unmapped.length&&detectedFinals.length===1) {
       const matched=appCards.find((entry)=>entry.lastFour===detectedFinals[0]);
