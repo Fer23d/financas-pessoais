@@ -46,7 +46,7 @@ const symbols = {Alimentação:'restaurant',Casa:'home',Educação:'school',Laze
 const state = {
   page:'inicio', owner:null, records:[], demo:false, month:currentMonth, calMonth:currentMonth, day:today,
   compare:shiftMonth(currentMonth, -1), projectionMonths:12, filter:'all', invest:null, fault:'', authMode:'entrar',
-  statementPreview:null, statementError:'', statementCardId:'',
+  statementPreview:null, statementError:'', statementCardId:'', statementSort:'desc',
 };
 const STORAGE_KEY = 'bolso-local-v1';
 const readLocal = () => {
@@ -120,12 +120,19 @@ function statementTransactions() {
     source:'card-statement',cardId:entry.cardId||state.statementPreview.cardId,creditCard:true,installments:1,virtual:true,
   }));
 }
-const allTransactions = () => [...all('movimento'),...plannedInvestmentTransactions(),...statementTransactions()].flatMap(cardInstallments);
+function invoiceIsPaid(cardId,month) {
+  return all('movimento').some((item)=>item.source==='card-invoice-payment'&&item.cardId===cardId&&item.invoiceMonth===month);
+}
+const allTransactions = () => {
+  const nonCard=all('movimento').filter((item)=>!item.creditCard);
+  const cardCharges=[...all('movimento').filter((item)=>item.creditCard),...statementTransactions()]
+    .flatMap(cardInstallments).filter((item)=>!invoiceIsPaid(item.cardId,monthOf(item.date)));
+  return [...nonCard,...plannedInvestmentTransactions(),...cardCharges];
+};
 const transactionsThrough = (date) => allTransactions().filter((item)=>item.date<=date);
 const benefitKey = (name) => name.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
 const benefitAreas = () => all('area').filter((item)=>item.benefit===true);
-const cardMonthUsage = (id, month, excludeId='') => round([...all('movimento').filter((item)=>item.creditCard&&item.cardId===id&&item.id!==excludeId),...statementTransactions().filter((item)=>item.kind==='expense'&&item.cardId===id)]
-  .flatMap(cardInstallments).filter((item)=>monthOf(item.date)===month).reduce((total,item)=>total+item.amount,0));
+const cardMonthUsage = (id, month, excludeId='') => round(allTransactions().filter((item)=>item.creditCard&&item.kind==='expense'&&item.cardId===id&&item.id!==excludeId&&monthOf(item.date)===month).reduce((total,item)=>total+item.amount,0));
 const cardUsage = (id) => cardMonthUsage(id,currentMonth);
 const cardLabel = (id) => { const card=all('cartao').find((item)=>item.id===id); return card?`${card.name} · final ${card.lastFour}`:'Cartão de crédito'; };
 function ensureBenefitAreas(config) {
@@ -627,7 +634,8 @@ function investmentResult() {
 
 function creditCardsPage() {
   const cards=all('cartao');
-  return head('Cartões','Organize limites e acompanhe as parcelas que comprometem cada cartão.',btn('Adicionar cartão','add-card','add','primary'))+
+  const actions=`${cards.some((card)=>Number(card.billingDay)>=1&&Number(card.billingDay)<=31)?btn('Lançar / pagar fatura','pay-invoice','payments'):''}${btn('Adicionar cartão','add-card','add','primary')}`;
+  return head('Cartões','Organize limites e acompanhe as parcelas que comprometem cada cartão.',actions)+
     `<section class="card panel">${panelHead('Meus cartões','Informe o nome, os quatro últimos dígitos e o limite de cada cartão.')}
       ${cards.length?`<div class="area-balance-grid">${cards.map((card)=>{const used=cardUsage(card.id),available=round(card.limit-used);return `<article class="card stat"><div class="stat-label"><span>${escape(card.name)}${card.active===false?' · Inativo':''}</span><span class="tile-icon blue">${icon('credit_card')}</span></div><strong class="stat-value">${brl.format(available)}</strong><span class="stat-note">Disponível neste mês · limite ${brl.format(card.limit)}</span><div class="summary-row"><span>Final ${escape(card.lastFour)}</span><strong>${brl.format(used)} usados neste mês</strong></div><div class="summary-row"><span>Cobrança</span><strong>Dia ${Number(card.billingDay)||'não definido'}</strong></div><div class="form-actions">${iconBtn('edit','Editar cartão','edit-card',`data-id="${escape(card.id)}"`)}</div></article>`}).join('')}</div>`:empty('Nenhum cartão cadastrado. Adicione um para vincular compras e acompanhar as parcelas futuras.')}
     </section>${cardStatementPanel()}`;
@@ -885,7 +893,7 @@ function cardStatementPanel() {
   const cards=all('cartao');
   const eligibleCards=cards.filter((card)=>Number.isInteger(Number(card.billingDay))&&Number(card.billingDay)>=1&&Number(card.billingDay)<=31);
   const selectedCard=eligibleCards.some((card)=>card.id===preview?.cardId)?preview.cardId:eligibleCards.some((card)=>card.id===state.statementCardId)?state.statementCardId:eligibleCards[0]?.id||'';
-  const visible=preview?.entries.slice(0,250)||[];
+  const visible=preview?[...preview.entries].sort((a,b)=>(state.statementSort==='asc'?a.amount-b.amount:b.amount-a.amount)||b.date.localeCompare(a.date)).slice(0,250):[];
   const matchedCards=preview?[...new Set(preview.entries.map((entry)=>entry.cardId||preview.cardId))].map(cardLabel):[];
   const storageNote=state.demo?'Na demonstração, a leitura fica temporária nesta sessão.': 'As movimentações reconhecidas ficam salvas somente no perfil deste navegador para aparecer nos relatórios e na projeção.';
   return `<section class="card panel">${panelHead('Ler extrato do cartão','Importe CSV, OFX ou PDF para consultar as movimentações e atualizar os relatórios.')}
@@ -897,10 +905,44 @@ function cardStatementPanel() {
       ${preview.skippedCardFinals?.length?`<p class="help">Seções ignoradas por não estarem cadastradas no app: finais ${escape(preview.skippedCardFinals.join(', '))}.</p>`:''}
       ${preview.skippedUnmappedCount?`<p class="help">${preview.skippedUnmappedCount} linha${preview.skippedUnmappedCount===1?'':'s'} sem cartão associado (como resumos e limites) ${preview.skippedUnmappedCount===1?'foi ignorada':'foram ignoradas'} para não atribuir valor ao cartão errado.</p>`:''}
       <div class="stats"><article class="card stat"><span class="stat-label">Despesas</span><strong class="stat-value negative">${expenseMoney(preview.expenses)}</strong></article><article class="card stat"><span class="stat-label">Créditos e estornos</span><strong class="stat-value positive">${brl.format(preview.credits)}</strong></article><article class="card stat"><span class="stat-label">Gasto líquido</span><strong class="stat-value ${preview.net>0?'negative':preview.net<0?'positive':''}">${preview.net>0?expenseMoney(preview.net):brl.format(Math.abs(preview.net))}</strong></article></div>
+      <div class="controls" style="margin:14px 0">${field('Ordenar valor',`<select id="statement-sort"><option value="desc" ${state.statementSort==='desc'?'selected':''}>Maior para menor</option><option value="asc" ${state.statementSort==='asc'?'selected':''}>Menor para maior</option></select>`)}</div>
       <div class="table-wrap"><table><thead><tr><th>Data</th><th>Descrição</th><th>Cartão</th><th>Tipo</th><th>Valor</th></tr></thead><tbody>${visible.map((item)=>`<tr><td class="nowrap">${escape(item.date.split('-').reverse().join('/'))}</td><td>${escape(item.description)}</td><td class="nowrap">${escape(cardLabel(item.cardId||preview.cardId))}</td><td>${item.kind==='expense'?'Despesa':'Crédito/estorno'}</td><td class="nowrap ${item.kind==='expense'?'negative':'positive'}">${item.kind==='expense'?expenseMoney(item.amount):brl.format(item.amount)}</td></tr>`).join('')}</tbody></table></div>
-      ${preview.entries.length>visible.length?`<p class="help">Mostrando as ${visible.length} movimentações mais recentes de ${preview.entries.length}; os totais incluem o arquivo todo.</p>`:''}
+      ${preview.entries.length>visible.length?`<p class="help">Mostrando ${visible.length} resultados de ${preview.entries.length}, ordenados pelo valor; os totais incluem o arquivo todo.</p>`:''}
     </div>`:''}
   </section>`;
+}
+function cardInvoiceExpected(cardId,month) {
+  const charges=[...all('movimento').filter((item)=>item.creditCard&&item.cardId===cardId),...statementTransactions().filter((item)=>item.cardId===cardId)];
+  return round(charges.flatMap(cardInstallments).filter((item)=>monthOf(item.date)===month).reduce((total,item)=>total+(item.kind==='expense'?item.amount:-item.amount),0));
+}
+function invoiceBillingDate(month,card) {
+  const lastDay=new Date(parseDate(shiftMonth(month,1)+'-01').getTime()-86400000).getUTCDate();
+  return dayStamp(month,Math.min(Number(card.billingDay),lastDay));
+}
+function updateInvoiceSuggestions() {
+  const form=$('#invoice-form');
+  if(!form) return;
+  const card=all('cartao').find((item)=>item.id===form.elements.cardId.value);
+  const month=form.elements.invoiceMonth.value;
+  if(!card||!/^\d{4}-\d{2}$/.test(month)) return;
+  const expected=cardInvoiceExpected(card.id,month);
+  $('#invoice-expected').textContent=`Total de compras e créditos conhecidos para ${fmtMonth(month)}: ${brl.format(expected)}.`;
+  if(form.elements.amount.dataset.edited!=='true') form.elements.amount.value=expected>0?expected.toFixed(2):'';
+  if(form.elements.date.dataset.edited!=='true') form.elements.date.value=invoiceBillingDate(month,card);
+}
+function invoiceDialog() {
+  const cards=all('cartao').filter((card)=>Number.isInteger(Number(card.billingDay))&&Number(card.billingDay)>=1&&Number(card.billingDay)<=31);
+  if(!cards.length) { toast('Cadastre um cartão e informe o dia de cobrança antes de lançar uma fatura.'); return; }
+  const month=currentMonth;
+  showDialog(`<form id="invoice-form"><div class="panel-head"><h2 id="dialog-title">Lançar / pagar fatura</h2>${iconBtn('close','Fechar','close')}</div><div class="grid-fields">
+    ${field('Cartão',`<select name="cardId">${cards.map((card)=>`<option value="${escape(card.id)}">${escape(card.name)} · final ${escape(card.lastFour)}</option>`).join('')}</select>`) }
+    ${field('Mês da fatura',`<input type="month" name="invoiceMonth" value="${month}" required>`) }
+    <p id="invoice-expected" class="help full"></p>
+    ${field('Valor pago (R$)',moneyInput('amount','',0.01))}
+    ${field('Data do pagamento',`<input type="date" name="date" value="${today}" required>`) }
+    <p class="help full">O pagamento aparecerá como despesa nos relatórios. As compras dessa fatura serão substituídas pelo pagamento para evitar contagem em dobro. Registre o valor integral da fatura.</p>
+    </div><p class="error" role="alert"></p><div class="form-actions">${btn('Cancelar','close')}<button class="btn primary">Registrar pagamento</button></div></form>`);
+  updateInvoiceSuggestions();
 }
 function cardDialog(item={}) {
   showDialog(`<form id="card-form" data-id="${escape(item.id||'')}"><div class="panel-head"><h2 id="dialog-title">${item.id?'Editar cartão':'Adicionar cartão'}</h2>${iconBtn('close','Fechar','close')}</div><div class="grid-fields">
@@ -1241,6 +1283,7 @@ const handlers = {
   },
   add: () => transactionDialog(),
   'add-card': () => cardDialog(),
+  'pay-invoice': () => invoiceDialog(),
   'edit-card': (node) => { const card=all('cartao').find((item)=>item.id===node.dataset.id); if(card) cardDialog(card); },
   'clear-statement': () => { state.statementPreview=null; state.statementError=''; persistCardStatement(); render(); },
   'add-day': () => transactionDialog({date:state.day}),
@@ -1327,6 +1370,8 @@ document.addEventListener('change',(event) => {
     render();
     return;
   }
+  if(id==='statement-sort') { state.statementSort=value==='asc'?'asc':'desc'; render(); return; }
+  if(event.target.closest('#invoice-form')&&(event.target.name==='cardId'||event.target.name==='invoiceMonth')) { updateInvoiceSuggestions(); return; }
   if(event.target.closest('#tx-form')&&(event.target.name==='date'||event.target.name==='cardId')) updateCardChargeHint();
   if(event.target.matches('[data-benefit-mode]')) {
     const hint=event.target.closest('.benefit')?.querySelector('.benefit-calculation-hint');
@@ -1414,11 +1459,12 @@ document.addEventListener('change',(event) => {
 document.addEventListener('input',(event) => {
   if (event.target.closest('#salary-form')) salaryResult();
   if (event.target.closest('#invest-form')) investmentResult();
+  if (event.target.closest('#invoice-form')&&['amount','date'].includes(event.target.name)) event.target.dataset.edited='true';
   if (event.target.id==='stock-ticker') updateStockQuoteLink();
 });
 document.addEventListener('submit',async (event) => {
   const form=event.target;
-  if (!['auth-form','profile-form','tx-form','salary-form','invest-form','delete-form','areas-form','card-form'].includes(form.id)) return;
+  if (!['auth-form','profile-form','tx-form','salary-form','invest-form','delete-form','areas-form','card-form','invoice-form'].includes(form.id)) return;
   event.preventDefault();
   const error = $('.error',form);
   error.textContent='';
@@ -1487,6 +1533,8 @@ document.addEventListener('submit',async (event) => {
       transaction.creditCard=Boolean(form.elements.creditCard?.checked) && transaction.kind==='expense';
       transaction.installments=transaction.creditCard?Number(values.get('installments')):1;
       transaction.cardId=transaction.creditCard?String(values.get('cardId')||''):'';
+      const previous=all('movimento').find((entry)=>entry.id===form.dataset.id);
+      if(previous?.source==='card-invoice-payment') Object.assign(transaction,{source:previous.source,invoiceMonth:previous.invoiceMonth,cardId:previous.cardId,creditCard:false,installments:1});
       transaction.name = transaction.name.trim();
       transaction.category = transaction.creditCard?transaction.name:String(transaction.category||'').trim();
       transaction.area = transaction.useBenefit?String(values.get('benefitArea')||''):(values.get('area')||'Conta principal');
@@ -1534,6 +1582,20 @@ document.addEventListener('submit',async (event) => {
       if(!Number.isInteger(billingDay)||billingDay<1||billingDay>31) throw new Error('Informe o dia de cobrança entre 1 e 31.');
       await save('cartao',form.dataset.id||uid(),{name:String(values.get('name')||'').trim(),lastFour,limit:Number(values.get('limit')),billingDay,active:values.has('active')});
       dialog.close(); toast('Cartão salvo.');
+    }
+    if(form.id==='invoice-form') {
+      const values=new FormData(form);
+      const cardId=String(values.get('cardId')||'');
+      const card=all('cartao').find((item)=>item.id===cardId);
+      const invoiceMonth=String(values.get('invoiceMonth')||'');
+      const date=String(values.get('date')||'');
+      const amount=Number(values.get('amount'));
+      if(!card||!/^\d{4}-\d{2}$/.test(invoiceMonth)||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(amount)||amount<=0) throw new Error('Confira cartão, mês da fatura, data e valor pago.');
+      if(all('movimento').some((item)=>item.source==='card-invoice-payment'&&item.cardId===cardId&&item.invoiceMonth===invoiceMonth)) throw new Error('Já existe um pagamento registrado para esta fatura.');
+      const expected=cardInvoiceExpected(cardId,invoiceMonth);
+      if(expected>0&&amount+0.01<expected) throw new Error(`O valor informado é menor que as compras e créditos registrados para esta fatura (${brl.format(expected)}). Registre a quitação integral para evitar saldo incorreto.`);
+      await save('movimento',`fatura-paga-${cardId}-${invoiceMonth}`,{name:`Pagamento da fatura · ${card.name}`,amount,date,category:'Fatura do cartão',kind:'expense',area:'Conta principal',source:'card-invoice-payment',cardId,invoiceMonth,creditCard:false,installments:1});
+      dialog.close(); toast('Pagamento da fatura registrado nos relatórios.');
     }
     if (form.id === 'invest-form') {
       const id = state.invest || uid();
