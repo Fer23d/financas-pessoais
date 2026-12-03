@@ -745,13 +745,12 @@ function pdfStatementDate(value,defaultYear) {
 }
 function statementCardLastFour(line) {
   if(!normalizeStatementText(line).includes('cartao')) return '';
-  const masked=line.match(/\b\d{4}\s+((?:[xX*•]\s*){8,})(\d{4})\b/);
-  if(masked) return masked[2];
-  const maskedWithoutPrefix=line.match(/\b((?:[xX*•]\s*){8,})(\d{4})\b/);
-  if(maskedWithoutPrefix) return maskedWithoutPrefix[2];
-  const explicit=line.match(/\b(?:final|ending)\s*[:#-]?\s*(\d{4})\s*$/i);
-  if(explicit) return explicit[1];
-  return line.match(/(\d{4})\s*$/)?.[1]||'';
+  return maskedCardEnding(line)||line.match(/\b(?:final|ending)\s*[:#-]?\s*(\d{4})\s*$/i)?.[1]||line.match(/(\d{4})\s*$/)?.[1]||'';
+}
+function maskedCardEnding(text) {
+  const masked=text.match(/\b\d{4}\s+(?:[xX*•]\s*){8,}(\d{4})\b/);
+  if(masked) return masked[1];
+  return text.match(/\b(?:[xX*•]\s*){8,}(\d{4})\b/)?.[1]||'';
 }
 const PDFJS_VERSION='6.5.438';
 const PDFJS_CDN=`https://cdn.jsdelivr.net/npm/pdfjs-dist@${PDFJS_VERSION}/build/`;
@@ -770,7 +769,7 @@ async function parsePdfCardStatement(file) {
       const items=content.items.filter((item)=>item.str?.trim()).map((item)=>({text:item.str.trim(),x:item.transform?.[4]||0,y:item.transform?.[5]||0})).sort((a,b)=>b.y-a.y||a.x-b.x);
       let row=null;
       for(const item of items) {
-        if(!row||Math.abs(row.y-item.y)>3) { row={y:item.y,items:[item.text]}; lines.push(row); }
+        if(!row||Math.abs(row.y-item.y)>5) { row={y:item.y,items:[item.text]}; lines.push(row); }
         else row.items.push(item.text);
       }
     }
@@ -779,9 +778,13 @@ async function parsePdfCardStatement(file) {
     const defaultYear=yearText[0]||Number(today.slice(0,4));
     const entries=[];
     const detectedCardFinals=new Set();
+    for(const match of text.matchAll(/\b\d{4}\s+(?:[xX*•]\s*){8,}(\d{4})\b/g)) detectedCardFinals.add(match[1]);
+    const lineTexts=lines.map((row)=>row.items.join(' ').replace(/\s+/g,' ').trim());
     let activeCardLastFour='';
-    for(const line of lines.map((row)=>row.items.join(' ').replace(/\s+/g,' ').trim())) {
-      const cardLastFour=statementCardLastFour(line);
+    for(let index=0;index<lineTexts.length;index++) {
+      const line=lineTexts[index];
+      const neighborhood=[lineTexts[index-1]||'',line,lineTexts[index+1]||''].join(' ');
+      const cardLastFour=statementCardLastFour(line)||(/cartao/i.test(normalizeStatementText(neighborhood))?maskedCardEnding(neighborhood):'');
       if(cardLastFour) { activeCardLastFour=cardLastFour; detectedCardFinals.add(cardLastFour); }
       const dateMatch=line.match(/\b(\d{2}[/.\-]\d{2}(?:[/.\-]\d{2,4})?|\d{4}-\d{2}-\d{2})\b/);
       if(!dateMatch) continue;
@@ -801,6 +804,7 @@ async function parsePdfCardStatement(file) {
     if(!entries.length) throw new Error('Não encontrei movimentações no PDF. Se ele for digitalizado como imagem, use um extrato CSV/OFX; PDFs de imagem ainda precisam de OCR.');
     const preview=createStatementPreview(entries,file.name);
     preview.detectedCardFinals=[...detectedCardFinals];
+    preview.hasCardReference=normalizeStatementText(text).includes('cartao');
     return preview;
   } catch(error) {
     pdfjsPromise=null;
@@ -827,17 +831,20 @@ async function loadCardStatement(file) {
     }
     const appCards=all('cartao');
     const finals=[...new Set(preview.entries.map((entry)=>entry.cardLastFour).filter(Boolean))];
+    const detectedFinals=preview.detectedCardFinals||[];
+    if(isPdf&&preview.hasCardReference&&!detectedFinals.length) throw new Error('Encontrei a seção do cartão, mas não consegui ler os quatro últimos dígitos no PDF. Confira se o texto está selecionável ou envie o PDF original para ajustar a leitura.');
+    const missingFinals=finals.filter((final)=>!appCards.some((entry)=>entry.lastFour===final));
+    if(missingFinals.length) throw new Error(`Li os finais ${missingFinals.join(', ')}, mas esses cartões não estão cadastrados no app. Cadastre cada cartão com o mesmo final e o dia de cobrança.`);
+    const duplicateFinals=finals.filter((final)=>appCards.filter((entry)=>entry.lastFour===final).length>1);
+    if(duplicateFinals.length) throw new Error(`Não consegui escolher entre cartões duplicados com final ${duplicateFinals.join(', ')}. Cada cartão precisa ter um final único cadastrado.`);
     for(const final of finals) {
       const matches=appCards.filter((entry)=>entry.lastFour===final);
-      if(!matches.length) throw new Error(`O PDF contém o cartão final ${final}, mas ele não está cadastrado no app.`);
-      if(matches.length>1) throw new Error(`Há mais de um cartão cadastrado com final ${final}. Deixe cada final único para identificar o extrato.`);
       const matched=matches[0];
       if(!Number.isInteger(Number(matched.billingDay))||Number(matched.billingDay)<1||Number(matched.billingDay)>31) throw new Error(`Informe o dia de cobrança do cartão final ${final} antes de importar.`);
       preview.entries.filter((entry)=>entry.cardLastFour===final).forEach((entry)=>{entry.cardId=matched.id;});
     }
     const unmapped=preview.entries.filter((entry)=>!entry.cardId);
-    const detectedFinals=preview.detectedCardFinals||[];
-    if(unmapped.length&&detectedFinals.length>1) throw new Error('O PDF mostra vários cartões, mas não consegui associar todas as compras aos finais. Confira o extrato ou importe um PDF com texto selecionável.');
+    if(unmapped.length&&detectedFinals.length>1) throw new Error(`Li os finais ${detectedFinals.join(', ')}, mas não consegui associar todas as compras a eles. Confira se o PDF tem texto selecionável.`);
     if(unmapped.length&&detectedFinals.length===1) {
       const matched=appCards.find((entry)=>entry.lastFour===detectedFinals[0]);
       if(!matched) throw new Error(`Cadastre o cartão com final ${detectedFinals[0]} para importar este extrato.`);
