@@ -47,6 +47,7 @@ const state = {
   page:'inicio', owner:null, records:[], demo:false, month:currentMonth, calMonth:currentMonth, day:today,
   compare:shiftMonth(currentMonth, -1), projectionMonths:12, filter:'all', invest:null, fault:'', authMode:'entrar',
   statementPreview:null, statementError:'', statementCardId:'', statementSort:'desc',
+  reportFilters:{from:currentMonth,to:currentMonth,category:'all',card:'all',area:'all',sort:'date-desc'},
 };
 const STORAGE_KEY = 'bolso-local-v1';
 const readLocal = () => {
@@ -635,9 +636,12 @@ function investmentResult() {
 function creditCardsPage() {
   const cards=all('cartao');
   const actions=`${cards.some((card)=>Number(card.billingDay)>=1&&Number(card.billingDay)<=31)?btn('Lançar / pagar fatura','pay-invoice','payments'):''}${btn('Adicionar cartão','add-card','add','primary')}`;
+  const invoices=invoiceOverviewRows();
   return head('Cartões','Organize limites e acompanhe as parcelas que comprometem cada cartão.',actions)+
     `<section class="card panel">${panelHead('Meus cartões','Informe o nome, os quatro últimos dígitos e o limite de cada cartão.')}
       ${cards.length?`<div class="area-balance-grid">${cards.map((card)=>{const used=cardUsage(card.id),available=round(card.limit-used);return `<article class="card stat"><div class="stat-label"><span>${escape(card.name)}${card.active===false?' · Inativo':''}</span><span class="tile-icon blue">${icon('credit_card')}</span></div><strong class="stat-value">${brl.format(available)}</strong><span class="stat-note">Disponível neste mês · limite ${brl.format(card.limit)}</span><div class="summary-row"><span>Final ${escape(card.lastFour)}</span><strong>${brl.format(used)} usados neste mês</strong></div><div class="summary-row"><span>Cobrança</span><strong>Dia ${Number(card.billingDay)||'não definido'}</strong></div><div class="form-actions">${iconBtn('edit','Editar cartão','edit-card',`data-id="${escape(card.id)}"`)}</div></article>`}).join('')}</div>`:empty('Nenhum cartão cadastrado. Adicione um para vincular compras e acompanhar as parcelas futuras.')}
+    </section><section class="card panel">${panelHead('Acompanhamento das faturas','Valores, vencimentos e situação das faturas dos seus cartões.')}
+      ${invoices.length?`<div class="table-wrap report-table"><table><thead><tr><th>Cartão</th><th>Fatura</th><th>Valor</th><th>Vencimento</th><th>Situação</th><th>Ação</th></tr></thead><tbody>${invoices.map((invoice)=>`<tr><td>${escape(invoice.card.name)} · final ${escape(invoice.card.lastFour)}</td><td class="nowrap" style="text-transform:capitalize">${fmtMonth(invoice.month)}</td><td class="nowrap ${invoice.paid?'positive':'negative'}">${invoice.paid?brl.format(invoice.amount):expenseMoney(invoice.amount)}</td><td class="nowrap">${invoice.dueDate.split('-').reverse().join('/')}</td><td class="${invoice.status==='Atrasada'?'negative':invoice.paid?'positive':'muted'}">${invoice.status}</td><td>${invoice.paid?`Paga em ${invoice.paidDate.split('-').reverse().join('/')}`:`<button type="button" class="btn secondary" data-action="pay-invoice" data-card-id="${escape(invoice.card.id)}" data-invoice-month="${invoice.month}">Pagar</button>`}</td></tr>`).join('')}</tbody></table></div>`:empty('As faturas aparecem aqui quando houver compras no cartão ou pagamento registrado.')}
     </section>${cardStatementPanel()}`;
 }
 function normalizeStatementText(value) {
@@ -919,6 +923,17 @@ function invoiceBillingDate(month,card) {
   const lastDay=new Date(parseDate(shiftMonth(month,1)+'-01').getTime()-86400000).getUTCDate();
   return dayStamp(month,Math.min(Number(card.billingDay),lastDay));
 }
+function invoiceOverviewRows() {
+  const months=[-1,0,1,2,3,4].map((offset)=>shiftMonth(currentMonth,offset));
+  return all('cartao').filter((card)=>Number.isInteger(Number(card.billingDay))&&Number(card.billingDay)>=1&&Number(card.billingDay)<=31).flatMap((card)=>months.map((month)=>{
+    const payment=all('movimento').find((item)=>item.source==='card-invoice-payment'&&item.cardId===card.id&&item.invoiceMonth===month);
+    const expected=cardInvoiceExpected(card.id,month);
+    if(!payment&&expected<=0) return null;
+    const dueDate=invoiceBillingDate(month,card);
+    const paid=Boolean(payment);
+    return {card,month,dueDate,amount:paid?payment.amount:expected,paid,paidDate:payment?.date||'',status:paid?'Paga':dueDate<today?'Atrasada':'Em aberto'};
+  })).filter(Boolean).sort((a,b)=>a.dueDate.localeCompare(b.dueDate)||a.card.name.localeCompare(b.card.name));
+}
 function updateInvoiceSuggestions() {
   const form=$('#invoice-form');
   if(!form) return;
@@ -930,12 +945,13 @@ function updateInvoiceSuggestions() {
   if(form.elements.amount.dataset.edited!=='true') form.elements.amount.value=expected>0?expected.toFixed(2):'';
   if(form.elements.date.dataset.edited!=='true') form.elements.date.value=invoiceBillingDate(month,card);
 }
-function invoiceDialog() {
+function invoiceDialog(initialCardId='',initialMonth=currentMonth) {
   const cards=all('cartao').filter((card)=>Number.isInteger(Number(card.billingDay))&&Number(card.billingDay)>=1&&Number(card.billingDay)<=31);
   if(!cards.length) { toast('Cadastre um cartão e informe o dia de cobrança antes de lançar uma fatura.'); return; }
-  const month=currentMonth;
+  const cardId=cards.some((card)=>card.id===initialCardId)?initialCardId:cards[0].id;
+  const month=/^\d{4}-\d{2}$/.test(initialMonth)?initialMonth:currentMonth;
   showDialog(`<form id="invoice-form"><div class="panel-head"><h2 id="dialog-title">Lançar / pagar fatura</h2>${iconBtn('close','Fechar','close')}</div><div class="grid-fields">
-    ${field('Cartão',`<select name="cardId">${cards.map((card)=>`<option value="${escape(card.id)}">${escape(card.name)} · final ${escape(card.lastFour)}</option>`).join('')}</select>`) }
+    ${field('Cartão',`<select name="cardId">${cards.map((card)=>`<option value="${escape(card.id)}" ${card.id===cardId?'selected':''}>${escape(card.name)} · final ${escape(card.lastFour)}</option>`).join('')}</select>`) }
     ${field('Mês da fatura',`<input type="month" name="invoiceMonth" value="${month}" required>`) }
     <p id="invoice-expected" class="help full"></p>
     ${field('Valor pago (R$)',moneyInput('amount','',0.01))}
@@ -943,6 +959,51 @@ function invoiceDialog() {
     <p class="help full">O pagamento aparecerá como despesa nos relatórios. As compras dessa fatura serão substituídas pelo pagamento para evitar contagem em dobro. Registre o valor integral da fatura.</p>
     </div><p class="error" role="alert"></p><div class="form-actions">${btn('Cancelar','close')}<button class="btn primary">Registrar pagamento</button></div></form>`);
   updateInvoiceSuggestions();
+}
+function exportBackup() {
+  if(!localAccount||state.demo) { toast('Entre na sua conta local para exportar o backup.'); return; }
+  const payload={app:'Bolso',backupVersion:1,exportedAt:new Date().toISOString(),account:{email:localAccount.email,name:localAccount.name,records:localAccount.records||accountRecords||[],cardStatement:localAccount.cardStatement||null}};
+  const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'});
+  const url=URL.createObjectURL(blob);
+  const link=document.createElement('a');
+  link.href=url;
+  link.download=`bolso-backup-${today}.json`;
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+  toast('Backup exportado. Guarde o arquivo em um local seguro.');
+}
+async function importBackup(file) {
+  if(!file) return;
+  try {
+    if(!localAccount||state.demo) throw new Error('Entre na mesma conta local para importar o backup.');
+    if(file.size>20_000_000) throw new Error('O backup deve ter no máximo 20 MB.');
+    const data=JSON.parse(await file.text());
+    const account=data?.account;
+    if(data?.app!=='Bolso'||data?.backupVersion!==1||!account||typeof account!=='object') throw new Error('Este arquivo não é um backup compatível do Bolso.');
+    if(String(account.email||'').trim().toLowerCase()!==localAccount.email.toLowerCase()) throw new Error('Este backup pertence a outro e-mail. Entre na conta correspondente para restaurá-lo.');
+    if(!Array.isArray(account.records)||account.records.length>100000) throw new Error('A lista de registros do backup é inválida.');
+    const validTypes=new Set(['area','movimento','salario','investimento','cartao']);
+    if(account.records.some((item)=>!item||typeof item!=='object'||Array.isArray(item)||!validTypes.has(item.type)||typeof item.id!=='string'||!item.id.trim())) throw new Error('O backup contém registros inválidos.');
+    const statement=account.cardStatement??null;
+    if(statement!==null&&(!statement||!Array.isArray(statement.entries)||statement.entries.some((entry)=>!entry||typeof entry.description!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(entry.date)||!Number.isFinite(Number(entry.amount))||!['expense','credit'].includes(entry.kind)))) throw new Error('O extrato salvo no backup está inválido.');
+    if(!window.confirm(`Importar este backup vai substituir os dados atuais desta conta (${account.records.length} registros). Deseja continuar?`)) return;
+    localAccount.name=String(account.name||localAccount.name).slice(0,80);
+    localAccount.records=account.records;
+    if(statement) localAccount.cardStatement=statement;
+    else delete localAccount.cardStatement;
+    accountRecords=localAccount.records;
+    state.records=accountRecords;
+    state.statementPreview=localAccount.cardStatement||null;
+    state.statementCardId=state.statementPreview?.cardId||'';
+    state.statementError='';
+    const store=readLocal();
+    store.accounts||={};
+    store.accounts[localAccount.email]=localAccount;
+    writeLocal(store);
+    dialog.close();
+    render();
+    toast('Backup importado e dados restaurados.');
+  } catch(error) { toast(error.message||'Não foi possível importar o backup.'); }
 }
 function cardDialog(item={}) {
   showDialog(`<form id="card-form" data-id="${escape(item.id||'')}"><div class="panel-head"><h2 id="dialog-title">${item.id?'Editar cartão':'Adicionar cartão'}</h2>${iconBtn('close','Fechar','close')}</div><div class="grid-fields">
@@ -954,6 +1015,36 @@ function cardDialog(item={}) {
     <label class="check full"><input type="checkbox" name="active" ${item.active===false?'':'checked'}> Cartão disponível para novos lançamentos</label>
     <p class="help full">Para sua segurança, informe somente os quatro últimos dígitos. O número completo não é armazenado.</p>
     </div><p class="error" role="alert"></p><div class="form-actions">${btn('Cancelar','close')}<button class="btn primary">Salvar cartão</button></div></form>`);
+}
+
+function reportDetailsSection() {
+  const filters=state.reportFilters;
+  const items=allTransactions();
+  const categoriesList=[...new Set(items.map((item)=>item.category).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
+  const areasList=[...new Set([...all('area').map((item)=>item.name),...items.map(areaOf)])].sort((a,b)=>a.localeCompare(b));
+  const sorters={
+    'date-desc':(a,b)=>b.date.localeCompare(a.date)||b.amount-a.amount,
+    'date-asc':(a,b)=>a.date.localeCompare(b.date)||a.amount-b.amount,
+    'amount-desc':(a,b)=>b.amount-a.amount||b.date.localeCompare(a.date),
+    'amount-asc':(a,b)=>a.amount-b.amount||b.date.localeCompare(a.date),
+  };
+  const validRange=filters.from<=filters.to;
+  const filtered=validRange?items.filter((item)=>monthOf(item.date)>=filters.from&&monthOf(item.date)<=filters.to
+    &&(filters.category==='all'||item.category===filters.category)
+    &&(filters.card==='all'||item.cardId===filters.card)
+    &&(filters.area==='all'||areaOf(item)===filters.area)).sort(sorters[filters.sort]||sorters['date-desc']):[];
+  return `<section class="card panel">${panelHead('Lançamentos detalhados','Filtre o período, a categoria, o cartão e a área; ordene por data ou valor.')}
+    <div class="controls" style="margin-bottom:14px">
+      ${field('De','<input id="report-from" type="month" value="'+escape(filters.from)+'" required>')}
+      ${field('Até','<input id="report-to" type="month" value="'+escape(filters.to)+'" required>')}
+      ${field('Categoria',`<select id="report-category"><option value="all">Todas</option>${categoriesList.map((name)=>`<option value="${escape(name)}" ${filters.category===name?'selected':''}>${escape(name)}</option>`).join('')}</select>`)}
+      ${field('Cartão',`<select id="report-card"><option value="all">Todos</option>${all('cartao').map((card)=>`<option value="${escape(card.id)}" ${filters.card===card.id?'selected':''}>${escape(card.name)} · final ${escape(card.lastFour)}</option>`).join('')}</select>`)}
+      ${field('Área',`<select id="report-area"><option value="all">Todas</option>${areasList.map((name)=>`<option value="${escape(name)}" ${filters.area===name?'selected':''}>${escape(name)}</option>`).join('')}</select>`)}
+      ${field('Ordenar por',`<select id="report-sort"><option value="date-desc" ${filters.sort==='date-desc'?'selected':''}>Data: mais recente</option><option value="date-asc" ${filters.sort==='date-asc'?'selected':''}>Data: mais antiga</option><option value="amount-desc" ${filters.sort==='amount-desc'?'selected':''}>Valor: maior para menor</option><option value="amount-asc" ${filters.sort==='amount-asc'?'selected':''}>Valor: menor para maior</option></select>`)}
+    </div>
+    ${validRange?`<p class="muted small">${filtered.length} lançamento${filtered.length===1?'':'s'} encontrado${filtered.length===1?'':'s'}.</p>`:empty('O mês inicial deve ser anterior ou igual ao mês final.')}
+    ${validRange&&filtered.length?`<div class="table-wrap report-table"><table><thead><tr><th>Data</th><th>Descrição</th><th>Categoria</th><th>Cartão</th><th>Área</th><th>Tipo</th><th>Valor</th></tr></thead><tbody>${filtered.map((item)=>`<tr><td class="nowrap">${escape(item.date.split('-').reverse().join('/'))}</td><td>${escape(item.name)}</td><td>${escape(item.category||'—')}</td><td>${item.cardId?escape(cardLabel(item.cardId)):'—'}</td><td>${escape(areaOf(item))}</td><td>${item.kind==='expense'?'Despesa':'Receita'}</td><td class="nowrap">${item.kind==='expense'?expenseMoney(item.amount):brl.format(item.amount)}</td></tr>`).join('')}</tbody></table></div>`:validRange?empty('Nenhum lançamento corresponde aos filtros.'):''}
+  </section>`;
 }
 
 function reportPage() {
@@ -1010,6 +1101,7 @@ function reportPage() {
       <div class="controls" style="margin-bottom:14px">${field('Mês principal',monthControl('month',state.month,'Mês principal'))}${field('Mês de comparação',monthControl('compare',state.compare,'Mês de comparação'))}</div>
       ${reportTable(metrics)}
     </section>
+    ${reportDetailsSection()}
     <section class="card panel">${panelHead('Balanço do mês','Saldo ao final do período e variação em cada área.')}
       <div class="table-wrap report-table"><table><thead><tr><th>Área</th><th>Saldo anterior</th><th>Saldo final</th><th>Variação no mês</th></tr></thead><tbody>
       ${monthlyByArea.map(([name,opening,closing,change])=>`<tr><td><strong>${escape(name)}</strong></td><td>${brl.format(opening)}</td><td>${brl.format(closing)}</td><td class="${change<0?'negative':'positive'}">${brl.format(change)}</td></tr>`).join('')}
@@ -1278,12 +1370,15 @@ const handlers = {
     if (!localAccount) return;
     showDialog(`<form id="profile-form"><div class="panel-head"><h2 id="dialog-title">Editar perfil</h2>${iconBtn('close','Fechar','close')}</div>
       <div class="grid-fields">${field('Nome','<input name="nome" maxlength="80" required value="'+escape(localAccount.name)+'">','full')}${field('E-mail','<input type="email" disabled value="'+escape(localAccount.email)+'">','full')}</div>
-      <p class="help">Perfil e dados ficam salvos apenas neste navegador. Para mudar de aparelho, use a exportação do perfil no futuro.</p>
+      <p class="help">Perfil e dados ficam salvos apenas neste navegador.</p>
+      <section class="card panel"><h3>Backup dos dados</h3><p class="help">Exporte seus registros para guardar. Para restaurar em outro navegador, entre ou crie uma conta local com o mesmo e-mail e importe o arquivo. O backup não inclui sua senha e substitui os dados desta conta.</p><div class="form-actions">${btn('Exportar backup','backup-export','download')}${btn('Importar backup','backup-import','upload')}</div><input id="backup-file" type="file" accept=".json,application/json" aria-label="Selecionar arquivo de backup" hidden></section>
       <p class="error" role="alert"></p><div class="form-actions">${btn('Cancelar','close')}<button class="btn primary">Salvar perfil</button></div></form>`);
   },
+  'backup-export': () => exportBackup(),
+  'backup-import': () => $('#backup-file')?.click(),
   add: () => transactionDialog(),
   'add-card': () => cardDialog(),
-  'pay-invoice': () => invoiceDialog(),
+  'pay-invoice': (node) => invoiceDialog(node.dataset.cardId||'',node.dataset.invoiceMonth||currentMonth),
   'edit-card': (node) => { const card=all('cartao').find((item)=>item.id===node.dataset.id); if(card) cardDialog(card); },
   'clear-statement': () => { state.statementPreview=null; state.statementError=''; persistCardStatement(); render(); },
   'add-day': () => transactionDialog({date:state.day}),
@@ -1363,7 +1458,10 @@ $('#menu').addEventListener('click',() => {
 });
 document.addEventListener('change',(event) => {
   const { id,value } = event.target;
+  if(id==='backup-file') { void importBackup(event.target.files?.[0]); event.target.value=''; return; }
   if(id==='statement-file') { void loadCardStatement(event.target.files?.[0]); return; }
+  const reportFilterKeys={'report-from':'from','report-to':'to','report-category':'category','report-card':'card','report-area':'area','report-sort':'sort'};
+  if(reportFilterKeys[id]) { state.reportFilters[reportFilterKeys[id]]=value; render(); $('#'+id)?.focus(); return; }
   if(id==='statement-card') {
     state.statementCardId=value;
     if(state.statementPreview) { state.statementPreview.cardId=value; persistCardStatement(); }
