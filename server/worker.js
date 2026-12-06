@@ -84,9 +84,10 @@ export default {
     }
     const asset = assets[url.pathname];
     if (!asset) return new Response('Página não encontrada', { status: 404, headers });
-    return new Response(asset[0], { headers: {
+    const body=asset[1]==='image/png'?Uint8Array.from(atob(asset[0]),(character)=>character.charCodeAt(0)):asset[0];
+    return new Response(body, { headers: {
       ...headers,
-      'content-type': asset[1] + '; charset=utf-8',
+      'content-type': asset[1] + (asset[1]==='image/png'?'':'; charset=utf-8'),
       'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; base-uri 'none'; form-action 'self'",
     }});
   },

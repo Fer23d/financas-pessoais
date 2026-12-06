@@ -8,6 +8,7 @@ for (const [route, file, type] of [
 ]) {
   assets[route] = [await readFile(new URL('./public/' + file, import.meta.url), 'utf8'), type];
 }
+assets['/cover.png'] = [(await readFile(new URL('./public/cover.png', import.meta.url))).toString('base64'), 'image/png'];
 const source = await readFile(new URL('./server/worker.js', import.meta.url), 'utf8');
 await mkdir(new URL('./dist/server/', import.meta.url), { recursive: true });
 await writeFile(new URL('./dist/server/index.js', import.meta.url), 'const assets = ' + JSON.stringify(assets) + ';\n' + source);
