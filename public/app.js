@@ -267,7 +267,8 @@ async function save(type, id, data) {
 }
 async function remove(type,id) {
   const investment=type==='investimento'?all('investimento').find((item)=>item.id===id):null;
-  state.records = state.records.filter((item) => (item.type !== type || item.id !== id) && !(type==='investimento'&&!investment?.withdrawn&&item.type==='movimento'&&item.investmentId===id));
+  const hasInvestmentRedemptions=type==='investimento'&&all('movimento').some((item)=>item.investmentId===id&&item.source==='investment-redemption');
+  state.records = state.records.filter((item) => (item.type !== type || item.id !== id) && !(type==='investimento'&&!investment?.withdrawn&&!hasInvestmentRedemptions&&item.type==='movimento'&&item.investmentId===id));
   if (state.demo) samples = state.records;
   else if (localAccount) {
     localAccount.records = state.records;
@@ -513,7 +514,7 @@ function salaryResult() {
     ${row('Líquido + benefícios',brl.format(result.total))}`;
 }
 
-const investmentDefaults = { name:'',product:'Tesouro Direto',initial:0,monthly:200,contributionMode:'monthly',months:12,rate:8,cdiPercent:100,startDate:today };
+const investmentDefaults = { name:'',product:'Tesouro Direto',initial:0,monthly:200,contributionMode:'monthly',months:12,rate:8,cdiPercent:100,startDate:today,liquidity:'daily',maturityDate:'' };
 function nextBusinessDay(from, target) {
   const cursor = new Date(from+'T12:00:00Z');
   const current=fifthBusinessDay(cursor.getUTCFullYear(),cursor.getUTCMonth());
@@ -540,24 +541,43 @@ function stockQuoteLookupPanel() {
 }
 function investmentAvailableBalance(item) {
   const contributions=all('movimento').filter((entry)=>entry.investmentId===item.id&&entry.source==='investment-contribution'&&entry.kind==='expense'&&entry.date<=today);
+  const redemptions=all('movimento').filter((entry)=>entry.investmentId===item.id&&entry.source==='investment-redemption'&&entry.date<=today);
   const monthlyFactor=Math.pow(1+Math.max(-99.99,Number(item.rate)||0)/100,1/12);
   const currentIndex=Number(currentMonth.slice(0,4))*12+Number(currentMonth.slice(5,7));
-  return round(contributions.reduce((total,entry)=>{
+  const invested=contributions.reduce((total,entry)=>{
     const entryIndex=Number(entry.date.slice(0,4))*12+Number(entry.date.slice(5,7));
     const elapsed=Math.max(0,currentIndex-entryIndex);
     return total+Number(entry.amount)*Math.pow(monthlyFactor,elapsed);
-  },0));
+  },0);
+  const withdrawn=redemptions.reduce((total,entry)=>{
+    const entryIndex=Number(entry.date.slice(0,4))*12+Number(entry.date.slice(5,7));
+    const elapsed=Math.max(0,currentIndex-entryIndex);
+    return total+Number(entry.amount)*Math.pow(monthlyFactor,elapsed);
+  },0);
+  return round(Math.max(0,invested-withdrawn));
+}
+const liquidityNames={daily:'Diária',d1:'D+1',d30:'D+30',maturity:'No vencimento'};
+function investmentMaturityAlerts() {
+  const due=all('investimento').filter((item)=>!item.withdrawn&&item.maturityDate).map((item)=>({item,days:Math.round((parseDate(item.maturityDate)-parseDate(today))/86400000)}))
+    .filter(({days})=>days<=30&&days>=-30);
+  if(!due.length) return '';
+  return `<section class="card panel maturity-alerts" aria-live="polite">${panelHead('Vencimentos próximos','Confira os investimentos com vencimento nos próximos 30 dias ou recentemente vencidos.')}
+    ${due.map(({item,days})=>`<div class="summary-row"><span><strong>${escape(item.name)}</strong><br><span class="muted small">${humanDate(item.maturityDate)}</span></span><strong class="${days<0?'negative':''}">${days<0?`Venceu há ${Math.abs(days)} dia${Math.abs(days)===1?'':'s'}`:days===0?'Vence hoje':`Vence em ${days} dia${days===1?'':'s'}`}</strong></div>`).join('')}
+  </section>`;
 }
 function withdrawInvestmentDialog(id) {
   const item=all('investimento').find((entry)=>entry.id===id);
   if(!item||item.withdrawn) return;
-  const amount=investmentAvailableBalance(item);
-  if(amount<=0) { toast('Este investimento ainda não tem aportes realizados para resgatar.'); return; }
-  showDialog(`<form id="withdraw-invest-form" data-id="${escape(id)}" data-amount="${amount}">
+  const available=investmentAvailableBalance(item);
+  if(available<=0) { toast('Este investimento ainda não tem saldo para resgatar.'); return; }
+  const early=item.liquidity==='maturity'&&item.maturityDate&&item.maturityDate>today;
+  showDialog(`<form id="withdraw-invest-form" data-id="${escape(id)}" data-available="${available}">
     <div class="panel-head"><h2 id="dialog-title">Resgatar investimento</h2>${iconBtn('close','Fechar','close')}</div>
-    <p>Deseja mesmo resgatar <strong>${escape(item.name)}</strong>?</p>
-    <div class="calculation"><span>Valor estimado a creditar na conta principal</span><strong class="stat-value">${brl.format(amount)}</strong></div>
-    <p class="help">Ao confirmar, o valor será lançado como receita no saldo disponível e os aportes futuros deste cenário serão cancelados. O valor é uma estimativa e pode diferir do saldo real da instituição.</p>
+    <p>Quanto deseja resgatar de <strong>${escape(item.name)}</strong>?</p>
+    ${field('Valor para resgatar (R$)',`<input type="number" name="amount" min="0.01" max="${available}" step="0.01" value="${available.toFixed(2)}" required>`)}
+    <p class="help">Saldo estimado disponível para resgate: <strong>${brl.format(available)}</strong>. Um resgate parcial mantém o investimento e os aportes futuros; ao resgatar todo o saldo, os aportes futuros são cancelados. O valor é estimado e pode diferir do saldo real.</p>
+    ${early?`<p class="warning-note">Este investimento está configurado para resgate no vencimento em ${humanDate(item.maturityDate)}. O resgate antecipado pode não estar disponível ou pode alterar o rendimento.</p>`:''}
+    <p>Confirma o crédito do valor escolhido no saldo disponível?</p>
     <p class="error" role="alert"></p><div class="form-actions">${btn('Cancelar','close')}<button class="btn primary" type="submit">Confirmar resgate</button></div>
   </form>`);
 }
@@ -579,7 +599,7 @@ function investmentPage() {
   const mode=chosen.contributionMode||(chosen.monthly>0?'monthly':'single');
   const contribution=mode==='single'?(chosen.initial||0):(chosen.monthly||0);
   const saved = all('investimento');
-  return head('Investimentos','Simule aportes e compare cenários de rendimento.')+
+  return head('Investimentos','Simule aportes e compare cenários de rendimento.')+investmentMaturityAlerts()+
     `<div class="split">
       <section class="card panel">${panelHead('Simulador de investimentos','Escolha o tipo e informe a rentabilidade anual que quer simular.')}
         <form id="invest-form"><div class="grid-fields">
@@ -587,6 +607,9 @@ function investmentPage() {
           ${field('Nome do cenário',`<input name="name" maxlength="100" placeholder="Ex. Reserva de emergência" value="${escape(chosen.name)}">`)}
           ${field('Tipo de aporte',`<select name="contributionMode"><option value="single" ${mode==='single'?'selected':''}>Aporte único</option><option value="monthly" ${mode==='monthly'?'selected':''}>Aporte mensal</option></select>`)}
           ${field('Valor do aporte (R$)',moneyInput('contribution',contribution))}
+          ${field('Liquidez',`<select name="liquidity">${Object.entries(liquidityNames).map(([value,label])=>`<option value="${value}" ${(chosen.liquidity||'daily')===value?'selected':''}>${label}</option>`).join('')}</select>`)}
+          ${field('Data de vencimento',`<input type="date" name="maturityDate" max="2199-12-31" ${chosen.liquidity==='maturity'?'required':''} value="${escape(chosen.maturityDate||'')}">`)}
+          <p class="help full" id="maturity-help">${chosen.liquidity==='maturity'?'Informe a data em que este investimento vence.':'Use a data se o produto tiver vencimento definido.'}</p>
           ${field('Data do primeiro aporte',`<input type="date" name="startDate" min="${today}" max="2199-12-31" value="${chosen.startDate||today}" required>`)}
           ${field('Prazo em meses',`<input type="number" name="months" min="1" max="600" step="1" value="${chosen.months}" required>`)}
           ${field(chosen.product==='CDI'?'Percentual do CDI (%)':'Rentabilidade anual (%)',`<input id="investment-rate" type="number" name="rate" min="0" max="10000" step="0.01" value="${chosen.product==='CDI'?(chosen.cdiPercent??100):chosen.rate}" required>`)}
@@ -605,12 +628,14 @@ function investmentPage() {
       </section>
     </div>
     <section class="card panel">${panelHead('Cenários salvos','Compare o valor aportado, o rendimento e o saldo final de cada cenário.')}
-    ${saved.length ? `<div class="table-wrap"><table><thead><tr><th>Cenário</th><th>Prazo</th><th>Aportado</th><th>Rendimento</th><th>Saldo final</th><th>Ações</th></tr></thead><tbody>
+    ${saved.length ? `<div class="table-wrap"><table><thead><tr><th>Cenário</th><th>Prazo</th><th>Liquidez / vencimento</th><th>Aportado</th><th>Rendimento</th><th>Saldo final</th><th>Ações</th></tr></thead><tbody>
       ${saved.map((entry) => {
         const {final,invested,profit} = projection(entry);
         const available=investmentAvailableBalance(entry);
-        return `<tr><td><strong>${escape(entry.name)}</strong><br><span class="muted small">${entry.withdrawn?'Resgatado · ':''}${entry.product==='CDI'?`${Number(entry.cdiPercent??100).toLocaleString('pt-BR')}% do CDI · `:''}${entry.rate.toLocaleString('pt-BR')}% a.a.</span></td>
-          <td class="nowrap">${entry.months} meses</td><td class="nowrap">${brl.format(invested)}</td><td class="nowrap ${profit<0?'negative':'positive'}">${brl.format(profit)}</td><td class="nowrap">${brl.format(final)}</td>
+        const redeemed=Number(entry.withdrawnAmount)||0;
+        const status=entry.withdrawn?'Resgatado':redeemed>0?`Resgates: ${brl.format(redeemed)} · restante estimado: ${brl.format(available)}`:'';
+        return `<tr><td><strong>${escape(entry.name)}</strong><br><span class="muted small">${status?`${status} · `:''}${entry.product==='CDI'?`${Number(entry.cdiPercent??100).toLocaleString('pt-BR')}% do CDI · `:''}${entry.rate.toLocaleString('pt-BR')}% a.a.</span></td>
+          <td class="nowrap">${entry.months} meses</td><td class="nowrap">${liquidityNames[entry.liquidity||'daily']||liquidityNames.daily}${entry.maturityDate?`<br>${humanDate(entry.maturityDate)}`:''}</td><td class="nowrap">${brl.format(invested)}</td><td class="nowrap ${profit<0?'negative':'positive'}">${brl.format(profit)}</td><td class="nowrap">${brl.format(final)}</td>
           <td><div class="controls nowrap" style="justify-content:end;flex-wrap:nowrap">${!entry.withdrawn&&available>0?iconBtn('south_west','Resgatar investimento','withdraw-invest',`data-id="${entry.id}"`):''}${!entry.withdrawn?iconBtn('edit','Editar cenário','edit-invest',`data-id="${entry.id}"`):''}${iconBtn('delete','Excluir cenário','delete-invest',`data-id="${entry.id}"`,'danger')}</div></td></tr>`;
       }).join('')}</tbody></table></div>` : empty('Salve um cenário para acompanhar a projeção e comparar outros quando quiser.')}
     </section>`;
@@ -622,7 +647,7 @@ function readInvestment() {
   const contribution=Number(form.get('contribution'));
   const cdiPercent=Number(form.get('rate'));
   return { name:form.get('name').trim() || product,product,contributionMode,initial:contributionMode==='single'?contribution:0,monthly:contributionMode==='monthly'?contribution:0,
-    startDate:form.get('startDate'),months:Number(form.get('months')),rate:product==='CDI'?CDI_ANNUAL_RATE*cdiPercent/100:cdiPercent,cdiPercent:product==='CDI'?cdiPercent:undefined,taxMode:form.get('taxMode') };
+    startDate:form.get('startDate'),months:Number(form.get('months')),rate:product==='CDI'?CDI_ANNUAL_RATE*cdiPercent/100:cdiPercent,cdiPercent:product==='CDI'?cdiPercent:undefined,taxMode:form.get('taxMode'),liquidity:form.get('liquidity')||'daily',maturityDate:form.get('maturityDate')||'' };
 }
 function investmentResult() {
   const form = $('#invest-form');
@@ -1041,24 +1066,44 @@ function cardDialog(item={}) {
     </div><p class="error" role="alert"></p><div class="form-actions">${btn('Cancelar','close')}<button class="btn primary">Salvar cartão</button></div></form>`);
 }
 
-function reportDetailsSection() {
+function filteredReportTransactions() {
   const filters=state.reportFilters;
   const items=allTransactions();
-  const categoriesList=[...new Set(items.map((item)=>item.category).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
-  const areasList=[...new Set([...all('area').map((item)=>item.name),...items.map(areaOf)])].sort((a,b)=>a.localeCompare(b));
   const sorters={
     'date-desc':(a,b)=>b.date.localeCompare(a.date)||b.amount-a.amount,
     'date-asc':(a,b)=>a.date.localeCompare(b.date)||a.amount-b.amount,
     'amount-desc':(a,b)=>b.amount-a.amount||b.date.localeCompare(a.date),
     'amount-asc':(a,b)=>a.amount-b.amount||b.date.localeCompare(a.date),
   };
-  const validRange=filters.from<=filters.to;
+  const validRange=/^\d{4}-\d{2}$/.test(filters.from)&&/^\d{4}-\d{2}$/.test(filters.to)&&filters.from<=filters.to;
   const filtered=validRange?items.filter((item)=>monthOf(item.date)>=filters.from&&monthOf(item.date)<=filters.to
     &&(filters.category==='all'||item.category===filters.category)
     &&(filters.card==='all'||item.cardId===filters.card)
     &&(filters.area==='all'||areaOf(item)===filters.area)).sort(sorters[filters.sort]||sorters['date-desc']):[];
-  return `<section class="card panel">${panelHead('Lançamentos detalhados','Filtre o período, a categoria, o cartão e a área; ordene por data ou valor.')}
-    <div class="controls" style="margin-bottom:14px">
+  return {filters,items,filtered,validRange};
+}
+function exportReportCSV() {
+  const {filters,filtered,validRange}=filteredReportTransactions();
+  if(!validRange) { toast('Corrija o período antes de exportar.'); return; }
+  if(!filtered.length) { toast('Não há lançamentos para exportar com estes filtros.'); return; }
+  const rows=[['Data','Descrição','Categoria','Cartão','Área','Tipo','Valor (R$)'],...filtered.map((item)=>[
+    item.date.split('-').reverse().join('/'),item.name,item.category||'',item.cardId?cardLabel(item.cardId):'',areaOf(item),item.kind==='expense'?'Despesa':'Receita',
+    (item.kind==='expense'?-Math.abs(item.amount):Math.abs(item.amount)).toFixed(2).replace('.',',')
+  ])];
+  const csv='\uFEFF'+rows.map((row)=>row.map((value)=>`"${String(value).replaceAll('"','""')}"`).join(';')).join('\r\n');
+  const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
+  const anchor=document.createElement('a'); anchor.href=url; anchor.download=`relatorio-${filters.from}-a-${filters.to}.csv`; anchor.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+  toast(`${filtered.length} lançamentos exportados em CSV.`);
+}
+function reportDetailsSection() {
+  const {filters,items,filtered,validRange}=filteredReportTransactions();
+  const categoriesList=[...new Set(items.map((item)=>item.category).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
+  const areasList=[...new Set([...all('area').map((item)=>item.name),...items.map(areaOf)])].sort((a,b)=>a.localeCompare(b));
+  const monthLabel=(month)=>/^\d{4}-\d{2}$/.test(month)?fmtMonth(month):'—';
+  const filterSummary=[`Período: ${monthLabel(filters.from)} a ${monthLabel(filters.to)}`,filters.category!=='all'?`Categoria: ${filters.category}`:'Todas as categorias',filters.card!=='all'?`Cartão: ${cardLabel(filters.card)}`:'Todos os cartões',filters.area!=='all'?`Área: ${filters.area}`:'Todas as áreas'];
+  return `<section class="card panel">${panelHead('Lançamentos detalhados','Filtre o período, a categoria, o cartão e a área; ordene por data ou valor.',`<div class="report-actions">${btn('Exportar CSV','report-export-csv','download')}${btn('Salvar em PDF','report-export-pdf','picture_as_pdf')}</div>`)}
+    <div class="controls report-filters" style="margin-bottom:14px">
       ${field('De','<input id="report-from" type="month" value="'+escape(filters.from)+'" required>')}
       ${field('Até','<input id="report-to" type="month" value="'+escape(filters.to)+'" required>')}
       ${field('Categoria',`<select id="report-category"><option value="all">Todas</option>${categoriesList.map((name)=>`<option value="${escape(name)}" ${filters.category===name?'selected':''}>${escape(name)}</option>`).join('')}</select>`)}
@@ -1066,6 +1111,7 @@ function reportDetailsSection() {
       ${field('Área',`<select id="report-area"><option value="all">Todas</option>${areasList.map((name)=>`<option value="${escape(name)}" ${filters.area===name?'selected':''}>${escape(name)}</option>`).join('')}</select>`)}
       ${field('Ordenar por',`<select id="report-sort"><option value="date-desc" ${filters.sort==='date-desc'?'selected':''}>Data: mais recente</option><option value="date-asc" ${filters.sort==='date-asc'?'selected':''}>Data: mais antiga</option><option value="amount-desc" ${filters.sort==='amount-desc'?'selected':''}>Valor: maior para menor</option><option value="amount-asc" ${filters.sort==='amount-asc'?'selected':''}>Valor: menor para maior</option></select>`)}
     </div>
+    <p class="muted small report-criteria">${filterSummary.map(escape).join(' · ')}</p>
     ${validRange?`<p class="muted small">${filtered.length} lançamento${filtered.length===1?'':'s'} encontrado${filtered.length===1?'':'s'}.</p>`:empty('O mês inicial deve ser anterior ou igual ao mês final.')}
     ${validRange&&filtered.length?`<div class="table-wrap report-table"><table><thead><tr><th>Data</th><th>Descrição</th><th>Categoria</th><th>Cartão</th><th>Área</th><th>Tipo</th><th>Valor</th></tr></thead><tbody>${filtered.map((item)=>`<tr><td class="nowrap">${escape(item.date.split('-').reverse().join('/'))}</td><td>${escape(item.name)}</td><td>${escape(item.category||'—')}</td><td>${item.cardId?escape(cardLabel(item.cardId)):'—'}</td><td>${escape(areaOf(item))}</td><td>${item.kind==='expense'?'Despesa':'Receita'}</td><td class="nowrap">${item.kind==='expense'?expenseMoney(item.amount):brl.format(item.amount)}</td></tr>`).join('')}</tbody></table></div>`:validRange?empty('Nenhum lançamento corresponde aos filtros.'):''}
   </section>`;
@@ -1315,6 +1361,7 @@ function transactionDialog(item = {}) {
       ${field('Valor (R$)',moneyInput('amount',amount,.01))}
       ${field('Data',`<input type="date" name="date" min="1900-01-01" max="2199-12-31" value="${date}" required>`)}
       ${cards.length?`<label class="check full"><input type="checkbox" id="credit-card" name="creditCard" ${creditCard?'checked':''}> Despesa no cartão de crédito</label>`:''}
+      ${!id?`<label class="check full" id="recurrence-option"><input type="checkbox" id="repeat-monthly" name="repeatMonthly"> Repetir esta despesa mensalmente</label><div id="recurrence-fields" class="full" hidden>${field('Repetir por quantos meses?','<input type="number" name="recurrenceCount" min="2" max="120" step="1" value="12" disabled>')}<p class="help">Os lançamentos serão criados nos meses seguintes com a mesma descrição e valor.</p></div>`:''}
       ${!cards.length?`<p class="help full">Para lançar uma compra no cartão, <a href="#cartoes">cadastre um cartão</a> primeiro.</p>`:''}
       <div id="installment-fields" class="full installment-fields" ${creditCard?'':'hidden'}>
         ${cards.length?field('Cartão',`<select name="cardId" ${creditCard?'required':''}>${cards.map((card)=>`<option value="${escape(card.id)}" ${card.id===selectedCard?'selected':''}>${escape(card.name)} · cobrança dia ${Number(card.billingDay)||'não definido'} · final ${escape(card.lastFour)}</option>`).join('')}</select>`):''}
@@ -1335,6 +1382,7 @@ function deletionDialog(type, id) {
   showDialog(`<form id="delete-form" data-id="${id}" data-type="${type}">
     <div class="panel-head"><h2 id="dialog-title">Excluir ${type==='movimento'?'lançamento':'cenário'}</h2>${iconBtn('close','Fechar','close')}</div>
     <p class="muted">Você quer excluir <strong>${escape(item.name)}</strong>?</p>
+    ${item.recurringGroupId?'<label class="check"><input type="checkbox" name="futureSeries"> Excluir também este e os próximos lançamentos da recorrência</label>':''}
     <p class="error" role="alert"></p><div class="form-actions">${btn('Cancelar','close')}<button class="btn primary">Confirmar exclusão</button></div>
   </form>`);
 }
@@ -1414,6 +1462,8 @@ const handlers = {
   'new-invest': () => { state.invest = null; render(); },
   'edit-invest': (node) => { state.invest = node.dataset.id; render(); $('#invest-form').elements.name.focus(); },
   'withdraw-invest': (node) => withdrawInvestmentDialog(node.dataset.id),
+  'report-export-csv': () => exportReportCSV(),
+  'report-export-pdf': () => window.print(),
   'delete-invest': (node) => deletionDialog('investimento',node.dataset.id),
   close: () => dialog.close(),
   'previous-month': () => calendarOffset(-1),
@@ -1498,7 +1548,17 @@ document.addEventListener('change',(event) => {
   }
   if(id==='statement-sort') { state.statementSort=value==='asc'?'asc':'desc'; render(); return; }
   if(event.target.closest('#invoice-form')&&(event.target.name==='cardId'||event.target.name==='invoiceMonth')) { updateInvoiceSuggestions(); return; }
+  if(event.target.name==='liquidity'&&event.target.closest('#invest-form')) {
+    const maturity=$('#invest-form').elements.maturityDate;
+    maturity.required=value==='maturity';
+    $('#maturity-help').textContent=value==='maturity'?'Informe a data em que este investimento vence.':'Use a data se o produto tiver vencimento definido.';
+  }
   if(event.target.closest('#tx-form')&&(event.target.name==='date'||event.target.name==='cardId')) updateCardChargeHint();
+  if(id==='repeat-monthly') {
+    const input=$('#recurrence-fields input[name="recurrenceCount"]');
+    $('#recurrence-fields').hidden=!event.target.checked;
+    input.disabled=!event.target.checked; input.required=event.target.checked;
+  }
   if(event.target.matches('[data-benefit-mode]')) {
     const hint=event.target.closest('.benefit')?.querySelector('.benefit-calculation-hint');
     if(hint) hint.textContent=value==='daily'?'Valor diário × dias úteis do mês (segunda a sexta).':'Informe o total recebido no mês.';
@@ -1548,7 +1608,9 @@ document.addEventListener('change',(event) => {
     if ($('#use-benefit')) $('#use-benefit').checked=false;
     if ($('#benefit-area-field')) $('#benefit-area-field').hidden=true;
     if ($('#tx-form')?.elements.area) $('#tx-form').elements.area.disabled=false;
+    if($('#repeat-monthly')) { $('#repeat-monthly').checked=false; $('#repeat-monthly').disabled=true; $('#recurrence-option').hidden=true; $('#recurrence-fields').hidden=true; $('#recurrence-fields input').disabled=true; }
   }
+  if(event.target.name==='kind'&&value==='expense'&&$('#repeat-monthly')) { $('#repeat-monthly').disabled=Boolean($('#use-benefit')?.checked); $('#recurrence-option').hidden=Boolean($('#use-benefit')?.checked); }
   if (id==='credit-card') {
     if(event.target.checked&&$('#use-benefit')) { $('#use-benefit').checked=false; $('#benefit-area-field').hidden=true; $('#tx-form').elements.area.disabled=false; }
     $('#installment-fields').hidden=!event.target.checked;
@@ -1562,6 +1624,7 @@ document.addEventListener('change',(event) => {
     if(event.target.checked&&$('#credit-card')) { $('#credit-card').checked=false; $('#installment-fields').hidden=true; }
     $('#benefit-area-field').hidden=!event.target.checked;
     $('#tx-form').elements.area.disabled=event.target.checked;
+    if($('#repeat-monthly')) { $('#repeat-monthly').checked=false; $('#repeat-monthly').disabled=event.target.checked; $('#recurrence-option').hidden=event.target.checked; $('#recurrence-fields').hidden=true; $('#recurrence-fields input').disabled=true; }
   }
   if (id === 'employment') {
     const payroll = $('[name="payroll"]');
@@ -1671,11 +1734,22 @@ document.addEventListener('submit',async (event) => {
       transaction.cardId=transaction.creditCard?String(values.get('cardId')||''):'';
       const previous=all('movimento').find((entry)=>entry.id===form.dataset.id);
       if(previous?.source==='card-invoice-payment') Object.assign(transaction,{source:previous.source,invoiceMonth:previous.invoiceMonth,cardId:previous.cardId,creditCard:false,installments:1});
+      if(previous?.recurringGroupId) Object.assign(transaction,{recurringGroupId:previous.recurringGroupId,recurringIndex:previous.recurringIndex,recurringCount:previous.recurringCount});
       transaction.name = transaction.name.trim();
       transaction.category = transaction.creditCard?transaction.name:String(transaction.category||'').trim();
       transaction.area = transaction.useBenefit?String(values.get('benefitArea')||''):(values.get('area')||'Conta principal');
       if (transaction.kind === 'salary') transaction.kind = 'income';
       if (!transaction.name || (!transaction.creditCard&&!transaction.category)) throw new Error('Informe a descrição e a categoria.');
+      const repeats=Boolean(form.elements.repeatMonthly?.checked)&&transaction.kind==='expense'&&!form.dataset.id;
+      const repeatCount=repeats?Number(values.get('recurrenceCount')):1;
+      if(repeats&&(!Number.isInteger(repeatCount)||repeatCount<2||repeatCount>120)) throw new Error('Escolha entre 2 e 120 meses para a despesa recorrente.');
+      const recurringGroupId=repeats?uid():'';
+      const firstId=savedSalary?'salario-'+monthOf(transaction.date):(form.dataset.id||uid());
+      const transactions=Array.from({length:repeats?repeatCount:1},(_,index)=>({
+        ...transaction,id:index===0?firstId:`despesa-recorrente-${recurringGroupId}-${index+1}`,
+        date:installmentDate(transaction.date,index),
+        ...(repeats?{recurringGroupId,recurringIndex:index+1,recurringCount:repeatCount}:{}),
+      }));
       if (transaction.kind==='expense') {
         const selectedArea=transaction.useBenefit?benefitAreas().find((area)=>area.name===transaction.area):null;
         const previous=all('movimento').find((entry)=>entry.id===form.dataset.id);
@@ -1688,20 +1762,21 @@ document.addEventListener('submit',async (event) => {
           const card=all('cartao').find((entry)=>entry.id===transaction.cardId&&(entry.active!==false||previous?.cardId===entry.id));
           if(!card) throw new Error('Selecione um cartão ativo.');
           if(!Number.isInteger(Number(card.billingDay))||Number(card.billingDay)<1||Number(card.billingDay)>31) throw new Error('Edite o cartão e informe o dia de cobrança antes de lançar a compra.');
-          for(const installment of cardInstallments({...transaction,id:form.dataset.id||'novo-lancamento'})) {
+          const reserved=new Map();
+          for(const candidate of transactions) for(const installment of cardInstallments(candidate)) {
             const month=monthOf(installment.date);
-            const committed=cardMonthUsage(card.id,month,form.dataset.id);
+            const committed=cardMonthUsage(card.id,month,form.dataset.id)+ (reserved.get(month)||0);
             if(committed+installment.amount>card.limit) throw new Error(`A parcela de ${fmtMonth(month)} ultrapassa o limite mensal. Disponível nesse mês: ${brl.format(Math.max(0,card.limit-committed))}.`);
+            reserved.set(month,(reserved.get(month)||0)+installment.amount);
           }
         }
       }
-      const id=savedSalary?'salario-'+monthOf(transaction.date):(form.dataset.id || uid());
-      await save('movimento',id,transaction);
+      for(const item of transactions) await save('movimento',item.id,item);
       if (savedSalary) await creditSalaryBenefits(transaction.date,all('salario')[0]);
       if (state.page === 'calendario') { state.calMonth=monthOf(transaction.date); state.day=transaction.date; }
       else if (state.page === 'inicio' || state.page === 'movimentos') setMonth(monthOf(transaction.date));
       dialog.close();
-      toast('Lançamento salvo.');
+      toast(repeats?`Despesa recorrente criada para ${repeatCount} meses.`:'Lançamento salvo.');
     }
     if (form.id === 'salary-form') {
       const data = readSalary();
@@ -1736,6 +1811,8 @@ document.addEventListener('submit',async (event) => {
     if (form.id === 'invest-form') {
       const id = state.invest || uid();
       const item=readInvestment();
+      const previous=all('investimento').find((entry)=>entry.id===id);
+      if(previous) Object.assign(item,{withdrawn:previous.withdrawn===true,withdrawnAt:previous.withdrawnAt||'',withdrawnAmount:Number(previous.withdrawnAmount)||0});
       await save('investimento',id,item);
       await syncInvestmentContributions(id,item);
       state.invest=id;
@@ -1744,21 +1821,29 @@ document.addEventListener('submit',async (event) => {
     if (form.id === 'withdraw-invest-form') {
       const id=form.dataset.id;
       const item=all('investimento').find((entry)=>entry.id===id);
-      const amount=Number(form.dataset.amount);
-      if(!item||item.withdrawn||!Number.isFinite(amount)||amount<=0) throw new Error('Não foi possível confirmar este resgate. Atualize a página e tente novamente.');
-      await save('movimento','resgate-invest-'+id,{name:`Resgate do investimento · ${item.name}`,amount,date:today,category:'Investimentos',kind:'income',area:'Conta principal',source:'investment-redemption',investmentId:id});
-      state.records=state.records.filter((entry)=>!(entry.type==='movimento'&&entry.investmentId===id&&entry.source==='investment-contribution'&&entry.date>today));
-      persistRecords();
-      await save('investimento',id,{...item,withdrawn:true,withdrawnAt:today,withdrawnAmount:amount});
-      if(state.invest===id) state.invest=null;
-      dialog.close(); toast('Resgate creditado no saldo disponível.');
+      const amount=Number(new FormData(form).get('amount'));
+      const available=item?investmentAvailableBalance(item):0;
+      if(!item||item.withdrawn||!Number.isFinite(amount)||amount<=0||amount>available) throw new Error(`Informe um valor até ${brl.format(available)}.`);
+      const fullRedemption=amount>=available;
+      await save('movimento',uid(),{name:`Resgate do investimento · ${item.name}`,amount,date:today,category:'Investimentos',kind:'income',area:'Conta principal',source:'investment-redemption',investmentId:id});
+      if(fullRedemption) {
+        state.records=state.records.filter((entry)=>!(entry.type==='movimento'&&entry.investmentId===id&&entry.source==='investment-contribution'&&entry.date>today));
+        persistRecords();
+      }
+      await save('investimento',id,{...item,withdrawn:fullRedemption,withdrawnAt:fullRedemption?today:'',withdrawnAmount:round((Number(item.withdrawnAmount)||0)+amount)});
+      dialog.close(); toast(fullRedemption?'Resgate total creditado no saldo disponível.':'Resgate parcial creditado; investimento mantido.');
     }
   if (form.id === 'delete-form') {
       const { type, id } = form.dataset;
-      await remove(type,id);
+      const item=all(type).find((entry)=>entry.id===id);
+      const removeSeries=type==='movimento'&&item?.recurringGroupId&&form.elements.futureSeries?.checked;
+      if(removeSeries) {
+        state.records=state.records.filter((entry)=>!(entry.type==='movimento'&&entry.recurringGroupId===item.recurringGroupId&&entry.date>=item.date));
+        persistRecords();
+      } else await remove(type,id);
       if (state.invest===id) state.invest=null;
       dialog.close();
-      toast('Registro excluído.');
+      toast(removeSeries?'Esta e as próximas despesas recorrentes foram excluídas.':'Registro excluído.');
     }
     if (form.id !== 'tx-form' || state.page !== 'salario') render();
   } catch (fault) { error.textContent = fault.message; }

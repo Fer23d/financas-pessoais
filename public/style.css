@@ -104,6 +104,8 @@ label.field { display:grid; gap:5px; align-content:start; font-size:.89rem; font
 .summary-row { display:flex; justify-content:space-between; gap:10px; border-bottom:1px solid var(--line); padding:10px 0; font-size:.92rem }.summary-row:last-child { border-bottom:0 }
 .help { color:var(--sub); font-size:.84rem; line-height:1.5; margin-top:12px }.help a { color:var(--primary) }
 .report-bars { display:grid; gap:11px; padding:4px 0 }.bar-line { display:grid; grid-template-columns:minmax(85px,1fr) 2fr auto; gap:8px; align-items:center; font-size:.82rem }.bar-track { background:#ecefe9; height:9px; border-radius:9px }.bar-fill { background:#62816a; height:100%; border-radius:9px; min-width:0 }
+.report-actions { display:flex; gap:8px; flex-wrap:wrap; justify-content:flex-end }
+.warning-note { padding:12px 14px; border:1px solid #e5c98c; border-radius:9px; background:#fff8e9; color:#70521e; font-size:.87rem; line-height:1.5 }
 .demo { padding:11px 13px; border:1px solid #eadfd8; border-radius:9px; margin-bottom:17px; display:flex; justify-content:space-between; gap:8px; background:#f7f0eb; color:#733f2f; align-items:center; font-size:.85rem }
 .dialog { width:min(520px,calc(100% - 28px)); max-height:90vh; border:1px solid var(--line); border-radius:15px; padding:20px; color:var(--ink); box-shadow:0 20px 60px #16241a38 }.dialog::backdrop { background:#15221a77 }
 .toast { position:fixed; bottom:16px; right:16px; z-index:20; max-width:min(380px,calc(100% - 32px)); background:#22203a; color:#fff; border-radius:10px; padding:12px 16px; box-shadow:0 8px 24px #1a251e20 }.toast:empty { display:none }
@@ -130,6 +132,18 @@ main:has(.auth-card) .page-head { max-width:640px; margin-inline:auto }
 .nav-label { color:#78818a }
 .privacy .symbol { color:#255a78 }
 .primary:hover { background:#1d4963 }
+@media print {
+  @page { margin:14mm }
+  body { background:#fff!important; color:#111!important }
+  .sidebar,.topbar,.skip,.toast,.report-actions,.report-filters { display:none!important }
+  .workspace { margin:0!important }
+  main { max-width:none!important; margin:0!important; padding:0!important }
+  .card { box-shadow:none!important }
+  .table-wrap { overflow:visible!important }
+  table { font-size:9pt }
+  tr { break-inside:avoid }
+}
+:root[data-theme=dark] .warning-note { background:#3b3322; border-color:#756032; color:#f2dda3 }
 .tile-icon,.tile-icon.rose { color:#255a78; background:#e9f0f5 }
 .day.has { background:#e9f0f5 }
 .day.today { border-color:#75a3bf }
