@@ -539,7 +539,7 @@ function stockQuoteLookupPanel() {
   </section>`;
 }
 function investmentAvailableBalance(item) {
-  const contributions=all('movimento').filter((entry)=>entry.investmentId===item.id&&entry.source==='investment-contribution'&&entry.kind==='expense');
+  const contributions=all('movimento').filter((entry)=>entry.investmentId===item.id&&entry.source==='investment-contribution'&&entry.kind==='expense'&&entry.date<=today);
   const monthlyFactor=Math.pow(1+Math.max(-99.99,Number(item.rate)||0)/100,1/12);
   const currentIndex=Number(currentMonth.slice(0,4))*12+Number(currentMonth.slice(5,7));
   return round(contributions.reduce((total,entry)=>{
@@ -1747,6 +1747,8 @@ document.addEventListener('submit',async (event) => {
       const amount=Number(form.dataset.amount);
       if(!item||item.withdrawn||!Number.isFinite(amount)||amount<=0) throw new Error('Não foi possível confirmar este resgate. Atualize a página e tente novamente.');
       await save('movimento','resgate-invest-'+id,{name:`Resgate do investimento · ${item.name}`,amount,date:today,category:'Investimentos',kind:'income',area:'Conta principal',source:'investment-redemption',investmentId:id});
+      state.records=state.records.filter((entry)=>!(entry.type==='movimento'&&entry.investmentId===id&&entry.source==='investment-contribution'&&entry.date>today));
+      persistRecords();
       await save('investimento',id,{...item,withdrawn:true,withdrawnAt:today,withdrawnAmount:amount});
       if(state.invest===id) state.invest=null;
       dialog.close(); toast('Resgate creditado no saldo disponível.');
