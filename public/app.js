@@ -104,7 +104,7 @@ function cardInstallments(item) {
 }
 function plannedInvestmentTransactions() {
   return all('investimento').flatMap((item)=>{
-    if(item.contributionMode!=='monthly'||!(Number(item.monthly)>0)||!item.startDate) return [];
+    if(item.withdrawn||item.contributionMode!=='monthly'||!(Number(item.monthly)>0)||!item.startDate) return [];
     const count=Math.min(600,Math.max(1,Math.floor(Number(item.months)||1)));
     return Array.from({length:Math.max(0,count-1)},(_,index)=>{
       const date=installmentDate(item.startDate,index+1);
@@ -266,7 +266,8 @@ async function save(type, id, data) {
   state.records = [...state.records.filter((item) => item.type !== type || item.id !== id), record];
 }
 async function remove(type,id) {
-  state.records = state.records.filter((item) => (item.type !== type || item.id !== id) && !(type==='investimento'&&item.type==='movimento'&&item.investmentId===id));
+  const investment=type==='investimento'?all('investimento').find((item)=>item.id===id):null;
+  state.records = state.records.filter((item) => (item.type !== type || item.id !== id) && !(type==='investimento'&&!investment?.withdrawn&&item.type==='movimento'&&item.investmentId===id));
   if (state.demo) samples = state.records;
   else if (localAccount) {
     localAccount.records = state.records;
@@ -290,7 +291,7 @@ async function syncInvestmentContributions(id,item) {
   }
 }
 async function processDueInvestmentContributions() {
-  for(const item of all('investimento').filter((entry)=>entry.contributionMode==='monthly'&&Number(entry.monthly)>0&&entry.startDate)) {
+  for(const item of all('investimento').filter((entry)=>!entry.withdrawn&&entry.contributionMode==='monthly'&&Number(entry.monthly)>0&&entry.startDate)) {
     const period=Math.min(600,Math.max(1,Math.floor(Number(item.months)||1)));
     for(let index=1;index<period;index++) {
       const date=installmentDate(item.startDate,index);
@@ -537,6 +538,29 @@ function stockQuoteLookupPanel() {
     <p class="help" id="stock-quote-help">A consulta abre o Google Finance em outra guia. Cotações da B3 podem ter atraso de 15 minutos e não são importadas automaticamente para a simulação.</p>
   </section>`;
 }
+function investmentAvailableBalance(item) {
+  const contributions=all('movimento').filter((entry)=>entry.investmentId===item.id&&entry.source==='investment-contribution'&&entry.kind==='expense');
+  const monthlyFactor=Math.pow(1+Math.max(-99.99,Number(item.rate)||0)/100,1/12);
+  const currentIndex=Number(currentMonth.slice(0,4))*12+Number(currentMonth.slice(5,7));
+  return round(contributions.reduce((total,entry)=>{
+    const entryIndex=Number(entry.date.slice(0,4))*12+Number(entry.date.slice(5,7));
+    const elapsed=Math.max(0,currentIndex-entryIndex);
+    return total+Number(entry.amount)*Math.pow(monthlyFactor,elapsed);
+  },0));
+}
+function withdrawInvestmentDialog(id) {
+  const item=all('investimento').find((entry)=>entry.id===id);
+  if(!item||item.withdrawn) return;
+  const amount=investmentAvailableBalance(item);
+  if(amount<=0) { toast('Este investimento ainda não tem aportes realizados para resgatar.'); return; }
+  showDialog(`<form id="withdraw-invest-form" data-id="${escape(id)}" data-amount="${amount}">
+    <div class="panel-head"><h2 id="dialog-title">Resgatar investimento</h2>${iconBtn('close','Fechar','close')}</div>
+    <p>Deseja mesmo resgatar <strong>${escape(item.name)}</strong>?</p>
+    <div class="calculation"><span>Valor estimado a creditar na conta principal</span><strong class="stat-value">${brl.format(amount)}</strong></div>
+    <p class="help">Ao confirmar, o valor será lançado como receita no saldo disponível e os aportes futuros deste cenário serão cancelados. O valor é uma estimativa e pode diferir do saldo real da instituição.</p>
+    <p class="error" role="alert"></p><div class="form-actions">${btn('Cancelar','close')}<button class="btn primary" type="submit">Confirmar resgate</button></div>
+  </form>`);
+}
 function updateStockQuoteLink() {
   const input=$('#stock-ticker');
   const container=$('#stock-quote-link');
@@ -584,9 +608,10 @@ function investmentPage() {
     ${saved.length ? `<div class="table-wrap"><table><thead><tr><th>Cenário</th><th>Prazo</th><th>Aportado</th><th>Rendimento</th><th>Saldo final</th><th>Ações</th></tr></thead><tbody>
       ${saved.map((entry) => {
         const {final,invested,profit} = projection(entry);
-        return `<tr><td><strong>${escape(entry.name)}</strong><br><span class="muted small">${entry.product==='CDI'?`${Number(entry.cdiPercent??100).toLocaleString('pt-BR')}% do CDI · `:''}${entry.rate.toLocaleString('pt-BR')}% a.a.</span></td>
+        const available=investmentAvailableBalance(entry);
+        return `<tr><td><strong>${escape(entry.name)}</strong><br><span class="muted small">${entry.withdrawn?'Resgatado · ':''}${entry.product==='CDI'?`${Number(entry.cdiPercent??100).toLocaleString('pt-BR')}% do CDI · `:''}${entry.rate.toLocaleString('pt-BR')}% a.a.</span></td>
           <td class="nowrap">${entry.months} meses</td><td class="nowrap">${brl.format(invested)}</td><td class="nowrap ${profit<0?'negative':'positive'}">${brl.format(profit)}</td><td class="nowrap">${brl.format(final)}</td>
-          <td><div class="controls nowrap" style="justify-content:end;flex-wrap:nowrap">${iconBtn('edit','Editar cenário','edit-invest',`data-id="${entry.id}"`)}${iconBtn('delete','Excluir cenário','delete-invest',`data-id="${entry.id}"`,'danger')}</div></td></tr>`;
+          <td><div class="controls nowrap" style="justify-content:end;flex-wrap:nowrap">${!entry.withdrawn&&available>0?iconBtn('south_west','Resgatar investimento','withdraw-invest',`data-id="${entry.id}"`):''}${!entry.withdrawn?iconBtn('edit','Editar cenário','edit-invest',`data-id="${entry.id}"`):''}${iconBtn('delete','Excluir cenário','delete-invest',`data-id="${entry.id}"`,'danger')}</div></td></tr>`;
       }).join('')}</tbody></table></div>` : empty('Salve um cenário para acompanhar a projeção e comparar outros quando quiser.')}
     </section>`;
 }
@@ -1388,6 +1413,7 @@ const handlers = {
   'delete-tx': (node) => deletionDialog('movimento',node.dataset.id),
   'new-invest': () => { state.invest = null; render(); },
   'edit-invest': (node) => { state.invest = node.dataset.id; render(); $('#invest-form').elements.name.focus(); },
+  'withdraw-invest': (node) => withdrawInvestmentDialog(node.dataset.id),
   'delete-invest': (node) => deletionDialog('investimento',node.dataset.id),
   close: () => dialog.close(),
   'previous-month': () => calendarOffset(-1),
@@ -1564,7 +1590,7 @@ document.addEventListener('input',(event) => {
 });
 document.addEventListener('submit',async (event) => {
   const form=event.target;
-  if (!['auth-form','profile-form','tx-form','salary-form','invest-form','delete-form','areas-form','card-form','invoice-form'].includes(form.id)) return;
+  if (!['auth-form','profile-form','tx-form','salary-form','invest-form','withdraw-invest-form','delete-form','areas-form','card-form','invoice-form'].includes(form.id)) return;
   event.preventDefault();
   const error = $('.error',form);
   error.textContent='';
@@ -1714,6 +1740,16 @@ document.addEventListener('submit',async (event) => {
       await syncInvestmentContributions(id,item);
       state.invest=id;
       toast(item.contributionMode==='monthly'?'Aporte mensal salvo e debitado do saldo.':'Aporte único debitado do saldo.');
+    }
+    if (form.id === 'withdraw-invest-form') {
+      const id=form.dataset.id;
+      const item=all('investimento').find((entry)=>entry.id===id);
+      const amount=Number(form.dataset.amount);
+      if(!item||item.withdrawn||!Number.isFinite(amount)||amount<=0) throw new Error('Não foi possível confirmar este resgate. Atualize a página e tente novamente.');
+      await save('movimento','resgate-invest-'+id,{name:`Resgate do investimento · ${item.name}`,amount,date:today,category:'Investimentos',kind:'income',area:'Conta principal',source:'investment-redemption',investmentId:id});
+      await save('investimento',id,{...item,withdrawn:true,withdrawnAt:today,withdrawnAmount:amount});
+      if(state.invest===id) state.invest=null;
+      dialog.close(); toast('Resgate creditado no saldo disponível.');
     }
   if (form.id === 'delete-form') {
       const { type, id } = form.dataset;
