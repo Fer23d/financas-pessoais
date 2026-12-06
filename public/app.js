@@ -248,17 +248,6 @@ function toast(message) {
   clearTimeout(dismiss);
   dismiss = setTimeout(() => { $('#toast').textContent = ''; }, 3800);
 }
-function createRecoveryCode() {
-  const bytes = crypto.getRandomValues(new Uint8Array(12));
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2,'0')).join('').toUpperCase().match(/.{1,4}/g).join('-');
-}
-async function hashRecoveryCode(code) {
-  if (!crypto.subtle) throw new Error('A recuperação precisa de uma conexão segura (HTTPS ou localhost).');
-  const bytes = new TextEncoder().encode(code.replaceAll('-','').toUpperCase());
-  const digest = await crypto.subtle.digest('SHA-256',bytes);
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2,'0')).join('');
-}
-
 async function api(path, init) {
   const response = await fetch(path, { ...init, headers:{ 'content-type':'application/json' }, cache:'no-store' });
   const data = await response.json().catch(() => ({}));
@@ -1253,12 +1242,11 @@ function render() {
     const recovering = state.authMode === 'recuperar';
     main.innerHTML = head('Suas finanças começam aqui','Cada conta tem seu próprio espaço para registrar e acompanhar os dados.') +
       `<section class="card panel auth-card">
-      ${panelHead(creating ? 'Crie sua conta' : recovering ? 'Recuperar senha' : 'Entre na sua conta',recovering?'Use o código que você gerou em Editar perfil. A recuperação funciona neste navegador.':'')}
+      ${panelHead(creating ? 'Crie sua conta' : recovering ? 'Recuperar senha' : 'Entre na sua conta',recovering?'Defina uma nova senha para a conta salva neste navegador.':'')}
       <form id="auth-form">
         <div class="grid-fields">
           ${creating ? field('Nome','<input name="nome" autocomplete="name" maxlength="80" required>','full') : ''}
           ${field('E-mail','<input type="email" name="email" autocomplete="email" maxlength="254" required>','full')}
-          ${recovering ? field('Código de recuperação','<input name="codigo" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="41" required>','full') : ''}
           ${field(recovering?'Nova senha':'Senha','<div class="password-field"><input id="auth-password" type="password" name="senha" autocomplete="'+(creating||recovering?'new-password':'current-password')+'" minlength="8" maxlength="128" required><button type="button" class="password-toggle" data-action="toggle-password" aria-label="Mostrar senha" title="Mostrar senha">'+icon('visibility')+'</button></div>','full')}
         </div>
         <p class="error" role="alert">${escape(state.fault)}</p>
@@ -1384,7 +1372,6 @@ const handlers = {
     showDialog(`<form id="profile-form"><div class="panel-head"><h2 id="dialog-title">Editar perfil</h2>${iconBtn('close','Fechar','close')}</div>
       <div class="grid-fields">${field('Nome','<input name="nome" maxlength="80" required value="'+escape(localAccount.name)+'">','full')}${field('E-mail','<input type="email" disabled value="'+escape(localAccount.email)+'">','full')}</div>
       <p class="help">Perfil e dados ficam salvos apenas neste navegador.</p>
-      <section class="card panel"><h3>Recuperação de senha</h3><p class="help">Gere este código enquanto estiver conectado e guarde-o em um lugar seguro. Ele permite redefinir a senha neste navegador.</p><div class="form-actions">${btn(localAccount.recoveryHash?'Gerar novo código':'Gerar código de recuperação','generate-recovery','key')}</div><div id="recovery-code-display" aria-live="polite"></div></section>
       <section class="card panel"><h3>Backup dos dados</h3><p class="help">Exporte seus registros para guardar. Para restaurar em outro navegador, entre ou crie uma conta local com o mesmo e-mail e importe o arquivo. O backup não inclui sua senha e substitui os dados desta conta.</p><div class="form-actions">${btn('Exportar backup','backup-export','download')}${btn('Importar backup','backup-import','upload')}</div><input id="backup-file" type="file" accept=".json,application/json" aria-label="Selecionar arquivo de backup" hidden></section>
       <p class="error" role="alert"></p><div class="form-actions">${btn('Cancelar','close')}<button class="btn primary">Salvar perfil</button></div></form>`);
   },
@@ -1423,17 +1410,6 @@ const handlers = {
     render();
   },
   'forgot-password': () => { state.authMode='recuperar'; state.fault=''; render(); },
-  'generate-recovery': async () => {
-    if (!localAccount || state.demo) return;
-    const node=$('#recovery-code-display');
-    try {
-      const replacing=Boolean(localAccount.recoveryHash);
-      const code=createRecoveryCode();
-      localAccount.recoveryHash=await hashRecoveryCode(code);
-      const store=readLocal(); store.accounts[localAccount.email]=localAccount; writeLocal(store);
-      node.innerHTML=`<p class="help">Guarde este código agora.${replacing?' O anterior deixou de funcionar.':''}</p><p class="recovery-code"><code>${escape(code)}</code></p>`;
-    } catch (error) { node.innerHTML=`<p class="error" role="alert">${escape(error.message)}</p>`; }
-  },
   signout: async () => {
     if (localAccount) {
       localAccount = null;
@@ -1603,14 +1579,12 @@ document.addEventListener('submit',async (event) => {
       const existing = store.accounts[email];
       if (state.authMode === 'recuperar') {
         if (values.senha.length < 8) throw new Error('A nova senha precisa ter pelo menos 8 caracteres.');
-        if (!existing) throw new Error('E-mail ou código de recuperação inválido.');
-        if (!existing.recoveryHash) throw new Error('Esta conta ainda não tem código de recuperação. Se ainda estiver conectado, gere um em Editar perfil.');
-        if (existing.recoveryHash !== await hashRecoveryCode(values.codigo||'')) throw new Error('E-mail ou código de recuperação inválido.');
+        if (!existing) throw new Error('Não encontrei uma conta com este e-mail neste navegador.');
         existing.password=values.senha;
         delete existing.recoveryHash;
         writeLocal(store);
         state.authMode='entrar'; state.fault=''; render();
-        toast('Senha redefinida. Entre e gere um novo código em Editar perfil.');
+        toast('Senha alterada neste navegador. Entre com a nova senha.');
         return;
       }
       if (state.authMode === 'cadastro') {
