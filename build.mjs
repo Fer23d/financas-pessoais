@@ -5,6 +5,7 @@ for (const [route, file, type] of [
   ['/app.js', 'app.js', 'text/javascript'],
   ['/money.js', 'money.js', 'text/javascript'],
   ['/style.css', 'style.css', 'text/css'],
+  ['/favicon.svg', 'favicon.svg', 'image/svg+xml'],
 ]) {
   assets[route] = [await readFile(new URL('./public/' + file, import.meta.url), 'utf8'), type];
 }
