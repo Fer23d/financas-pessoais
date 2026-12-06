@@ -47,7 +47,7 @@ const state = {
   page:'inicio', owner:null, records:[], demo:false, month:currentMonth, calMonth:currentMonth, day:today,
   compare:shiftMonth(currentMonth, -1), projectionMonths:12, filter:'all', invest:null, fault:'', authMode:'entrar',
   statementPreview:null, statementError:'', statementCardId:'', statementSort:'desc',
-  reportFilters:{from:currentMonth,to:currentMonth,category:'all',card:'all',area:'all',sort:'date-desc'},
+  reportFilters:{from:currentMonth,to:currentMonth,category:'all',card:'all',area:'all',sort:'date-desc'}, dashboardPreferences:null,
 };
 const STORAGE_KEY = 'bolso-local-v1';
 const readLocal = () => {
@@ -360,8 +360,31 @@ function transactionTable(list, actions=false, calendarView=false) {
     ${actions ? `<td>${item.source==='card-statement'?'<span class="muted small">Extrato · somente leitura</span>':item.virtual?'<span class="muted small">Agendado</span>':`<div class="controls nowrap" style="justify-content:end;flex-wrap:nowrap">${calendarView?`<button type="button" class="btn secondary calendar-edit" aria-label="Editar lançamento ${escape(item.name)}" data-action="edit-tx" data-id="${escape(item.id)}">${icon('edit')}Editar</button>`:iconBtn('edit','Editar lançamento','edit-tx',`data-id="${item.id}"`)}<button type="button" class="btn secondary danger delete-row" data-action="delete-tx" data-id="${item.id}">${icon('delete')}Excluir</button></div>`}</td>` : ''}
   </tr>`).join('')}</tbody></table></div>`;
 }
-function stat(title,value,note,glyph,cls='') {
-  return `<article class="card stat"><div class="stat-label"><span>${title}</span><span class="tile-icon ${cls}">${icon(glyph)}</span></div><strong class="stat-value ${value<0?'negative':''}">${brl.format(value)}</strong><span class="stat-note">${note}</span></article>`;
+function stat(title,value,note,glyph,cls='',dashboardKey='') {
+  return `<article class="card stat" ${dashboardKey?`data-dashboard-stat="${dashboardKey}"`:''}><div class="stat-label"><span>${title}</span><span class="tile-icon ${cls}">${icon(glyph)}</span></div><strong class="stat-value ${value<0?'negative':''}">${brl.format(value)}</strong><span class="stat-note">${note}</span></article>`;
+}
+const dashboardMetricCatalog=[
+  {key:'balance',label:'Saldo total',glyph:'account_balance_wallet',cls:'blue'},
+  {key:'month',label:'Saldo do mês',glyph:'account_balance_wallet',cls:''},
+  {key:'income',label:'Receitas',glyph:'south_west',cls:'green'},
+  {key:'expenses',label:'Despesas',glyph:'north_east',cls:'rose'},
+  {key:'weekly',label:'Média semanal',glyph:'date_range',cls:'blue'},
+];
+function dashboardPreferences() {
+  const defaults=dashboardMetricCatalog.map((metric)=>metric.key);
+  const saved=state.demo?state.dashboardPreferences:localAccount?.dashboardPreferences;
+  const order=[...new Set((Array.isArray(saved?.order)?saved.order:[]).filter((key)=>defaults.includes(key)))];
+  const visible=(Array.isArray(saved?.visible)?saved.visible:defaults).filter((key,index,list)=>defaults.includes(key)&&list.indexOf(key)===index);
+  return {order:[...order,...defaults.filter((key)=>!order.includes(key))],visible:visible.length?visible:defaults};
+}
+function dashboardPreferencesDialog() {
+  const preferences=dashboardPreferences();
+  const rows=preferences.order.map((key)=>{
+    const metric=dashboardMetricCatalog.find((item)=>item.key===key);
+    const position=preferences.order.indexOf(key)+1;
+    return `<div class="dashboard-pref-row"><label class="check"><input type="checkbox" name="visible" value="${key}" ${preferences.visible.includes(key)?'checked':''}> ${escape(metric.label)}</label><label class="dashboard-position">Posição<select name="position-${key}" data-previous-position="${position}" aria-label="Posição de ${escape(metric.label)}">${dashboardMetricCatalog.map((_,index)=>`<option value="${index+1}" ${position===index+1?'selected':''}>${index+1}ª</option>`).join('')}</select></label></div>`;
+  }).join('');
+  showDialog(`<form id="dashboard-form"><div class="panel-head"><h2 id="dialog-title">Personalizar indicadores</h2>${iconBtn('close','Fechar','close')}</div><p class="help">Escolha os indicadores da visão geral e ajuste a ordem em que aparecem. A preferência fica salva nesta conta.</p><div class="dashboard-pref-list">${rows}</div><p class="error" role="alert"></p><div class="form-actions">${btn('Cancelar','close')}<button class="btn primary">Salvar preferências</button></div></form>`);
 }
 function overview() {
   const items = monthTransactions(state.month);
@@ -370,15 +393,22 @@ function overview() {
   const configuredBenefits=benefitAreas();
   const visibleBenefits=configuredBenefits.filter((area)=>!area.hidden);
   const visibleAreas=configured.filter((area)=>!area.hidden);
-  const stats = [
-    stat('Saldo total',totalBalance(),'Todas as áreas','account_balance_wallet','blue'),
-    stat('Saldo do mês',round(inc-exp),'Receitas menos despesas','account_balance_wallet'),
-    stat('Receitas',inc,`${items.filter((x) => x.kind==='income').length} entradas no mês`,'south_west','green'),
-    stat('Despesas',-exp,`${items.filter((x) => x.kind==='expense').length} saídas no mês`,'north_east','rose'),
-    stat('Média semanal',-exp / (new Date(parseDate(shiftMonth(state.month,1)+'-01').getTime()-86400000).getUTCDate() / 7),'Média semanal do mês','date_range','blue'),
-  ];
+  const monthDays=new Date(parseDate(shiftMonth(state.month,1)+'-01').getTime()-86400000).getUTCDate();
+  const metrics={
+    balance:{value:totalBalance(),note:'Todas as áreas'},
+    month:{value:round(inc-exp),note:'Receitas menos despesas'},
+    income:{value:inc,note:`${items.filter((x)=>x.kind==='income').length} entradas no mês`},
+    expenses:{value:-exp,note:`${items.filter((x)=>x.kind==='expense').length} saídas no mês`},
+    weekly:{value:-exp/(monthDays/7),note:'Média semanal do mês'},
+  };
+  const preferences=dashboardPreferences();
+  const stats=preferences.order.filter((key)=>preferences.visible.includes(key)).map((key)=>{
+    const descriptor=dashboardMetricCatalog.find((metric)=>metric.key===key);
+    return stat(descriptor.label,metrics[key].value,metrics[key].note,descriptor.glyph,descriptor.cls,key);
+  });
   const firstName = state.demo ? 'Alex' : state.owner?.split(' ')[0];
-  return head(firstName ? 'Olá, '+escape(firstName)+'!' : 'Visão geral','Acompanhe o que entrou, saiu e ficou no seu bolso.',monthControl('month',state.month,'Mês da visão geral'))+
+  const actions=`<div class="controls overview-actions">${monthControl('month',state.month,'Mês da visão geral')}${btn('Personalizar indicadores','dashboard-customize','tune')}</div>`;
+  return head(firstName ? 'Olá, '+escape(firstName)+'!' : 'Visão geral','Acompanhe o que entrou, saiu e ficou no seu bolso.',actions)+
     `<section class="card panel area-visibility">${panelHead('Saldos por área','Escolha quais áreas aparecem na visão geral.')}
       <div class="area-balance-grid">${visibleAreas.map((area)=>stat(escape(area.name),balanceByArea(area.name),'Saldo disponível','account_balance_wallet','blue')).join('')}
       ${!visibleAreas.length?empty('Nenhuma área selecionada para exibição.'):''}</div>
@@ -389,7 +419,7 @@ function overview() {
       ${visibleBenefits.length?`<div class="area-balance-grid">${visibleBenefits.map((area)=>stat(escape(area.name),balanceByArea(area.name),'Disponível para usar','card_giftcard','green')).join('')}</div>`:empty('Salve seus benefícios na aba Finanças para acompanhar o saldo aqui.')}
       ${configuredBenefits.length?`<div class="area-settings">${configuredBenefits.map((area)=>`<label class="check"><input type="checkbox" data-benefit-visible="${escape(area.benefitKey)}" ${!area.hidden?'checked':''}> ${escape(area.name)}</label>`).join('')}</div>`:''}
     </section>
-    <section class="stats" aria-label="Resumo mensal">${stats.join('')}</section>
+    <section class="stats" data-count="${stats.length}" aria-label="Resumo mensal">${stats.join('')}</section>
       <div class="split">
         <section class="card panel">${panelHead('Fluxo do mês','Evolução acumulada de receitas e despesas')}
           <div class="legend"><span><i class="dot green"></i> Receitas</span><span><i class="dot rose"></i> Despesas</span></div>
@@ -1011,7 +1041,7 @@ function invoiceDialog(initialCardId='',initialMonth=currentMonth) {
 }
 function exportBackup() {
   if(!localAccount||state.demo) { toast('Entre na sua conta local para exportar o backup.'); return; }
-  const payload={app:'Bolso',backupVersion:1,exportedAt:new Date().toISOString(),account:{email:localAccount.email,name:localAccount.name,records:localAccount.records||accountRecords||[],cardStatement:localAccount.cardStatement||null}};
+  const payload={app:'Bolso',backupVersion:1,exportedAt:new Date().toISOString(),account:{email:localAccount.email,name:localAccount.name,records:localAccount.records||accountRecords||[],cardStatement:localAccount.cardStatement||null,dashboardPreferences:localAccount.dashboardPreferences||null}};
   const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'});
   const url=URL.createObjectURL(blob);
   const link=document.createElement('a');
@@ -1040,6 +1070,8 @@ async function importBackup(file) {
     localAccount.records=account.records;
     if(statement) localAccount.cardStatement=statement;
     else delete localAccount.cardStatement;
+    if(account.dashboardPreferences&&typeof account.dashboardPreferences==='object') localAccount.dashboardPreferences=account.dashboardPreferences;
+    else delete localAccount.dashboardPreferences;
     accountRecords=localAccount.records;
     state.records=accountRecords;
     state.statementPreview=localAccount.cardStatement||null;
@@ -1448,6 +1480,7 @@ const handlers = {
       <section class="card panel"><h3>Backup dos dados</h3><p class="help">Exporte seus registros para guardar. Para restaurar em outro navegador, entre ou crie uma conta local com o mesmo e-mail e importe o arquivo. O backup não inclui sua senha e substitui os dados desta conta.</p><div class="form-actions">${btn('Exportar backup','backup-export','download')}${btn('Importar backup','backup-import','upload')}</div><input id="backup-file" type="file" accept=".json,application/json" aria-label="Selecionar arquivo de backup" hidden></section>
       <p class="error" role="alert"></p><div class="form-actions">${btn('Cancelar','close')}<button class="btn primary">Salvar perfil</button></div></form>`);
   },
+  'dashboard-customize': () => dashboardPreferencesDialog(),
   'backup-export': () => exportBackup(),
   'backup-import': () => $('#backup-file')?.click(),
   add: () => transactionDialog(),
@@ -1536,6 +1569,13 @@ $('#menu').addEventListener('click',() => {
 });
 document.addEventListener('change',(event) => {
   const { id,value } = event.target;
+  if(event.target.closest('#dashboard-form')&&event.target.name.startsWith('position-')) {
+    const previous=event.target.dataset.previousPosition;
+    const occupied=Array.from(document.querySelectorAll('#dashboard-form select[name^="position-"]')).find((select)=>select!==event.target&&select.value===value);
+    if(occupied) occupied.value=previous;
+    event.target.dataset.previousPosition=value;
+    return;
+  }
   if(id==='backup-file') { void importBackup(event.target.files?.[0]); event.target.value=''; return; }
   if(id==='statement-file') { void loadCardStatement(event.target.files?.[0]); return; }
   const reportFilterKeys={'report-from':'from','report-to':'to','report-category':'category','report-card':'card','report-area':'area','report-sort':'sort'};
@@ -1653,13 +1693,32 @@ document.addEventListener('input',(event) => {
 });
 document.addEventListener('submit',async (event) => {
   const form=event.target;
-  if (!['auth-form','profile-form','tx-form','salary-form','invest-form','withdraw-invest-form','delete-form','areas-form','card-form','invoice-form'].includes(form.id)) return;
+  if (!['auth-form','profile-form','dashboard-form','tx-form','salary-form','invest-form','withdraw-invest-form','delete-form','areas-form','card-form','invoice-form'].includes(form.id)) return;
   event.preventDefault();
   const error = $('.error',form);
   error.textContent='';
   const submit = form.querySelector('button[type="submit"],button:not([type])');
   submit.disabled = true;
   try {
+    if(form.id==='dashboard-form') {
+      const values=new FormData(form);
+      const visible=values.getAll('visible').map(String);
+      if(!visible.length) throw new Error('Mantenha pelo menos um indicador visível.');
+      const order=dashboardMetricCatalog.map((metric)=>metric.key).sort((a,b)=>Number(values.get(`position-${a}`))-Number(values.get(`position-${b}`)));
+      const preferences={visible,order};
+      if(state.demo) state.dashboardPreferences=preferences;
+      else if(localAccount) {
+        localAccount.dashboardPreferences=preferences;
+        const store=readLocal();
+        store.accounts||={};
+        store.accounts[localAccount.email]=localAccount;
+        writeLocal(store);
+      }
+      dialog.close();
+      render();
+      toast('Indicadores atualizados.');
+      return;
+    }
     if (form.id === 'auth-form') {
       const values = Object.fromEntries(new FormData(form));
       const email = values.email.trim().toLowerCase();
