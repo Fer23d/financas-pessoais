@@ -117,8 +117,10 @@ label.field { display:grid; gap:5px; align-content:start; font-size:.89rem; font
 main:has(.auth-card) .page-head { max-width:640px; margin-inline:auto }
 .auth-card > #auth-form, .auth-card > .auth-links, .auth-card > .panel-head { width:100%; max-width:440px; align-self:center }
 .auth-card > .panel-head { justify-content:center; text-align:center }
-.auth-links { justify-content:space-between; margin-top:16px }
+.auth-links { justify-content:center; gap:12px 18px; margin-top:16px }
 @media(max-width:660px) { .auth-card { min-height:0; padding:22px } }
+.recovery-code { margin-top:8px; padding:13px; border-radius:8px; background:var(--light); text-align:center; overflow-wrap:anywhere }
+.recovery-code code { color:var(--primary); font-weight:800; letter-spacing:.08em }
 .profile .icon-btn { background:transparent; color:#555; border-color:transparent }
 .profile .icon-btn:hover { background:#ecece7 }
 .avatar { background:#f0dfd5; color:#793e2d }
