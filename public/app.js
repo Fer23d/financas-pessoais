@@ -165,28 +165,39 @@ function easterSunday(year) {
   const month=Math.floor((h+l-7*m+114)/31),day=((h+l-7*m+114)%31)+1;
   return new Date(Date.UTC(year,month-1,day));
 }
-function brazilianNationalHolidays(year) {
-  const fixed=['01-01','04-21','05-01','09-07','10-12','11-02','11-15','12-25'];
-  if(year>=2024) fixed.push('11-20');
+function beloHorizonteCalendar(year) {
+  const holidays=new Set();
+  const facultatives=new Set();
+  const fixedHolidays=['01-01','04-21','05-01','09-07','10-12','11-02','11-15','12-25','08-15','12-08'];
+  if(year>=2024) fixedHolidays.push('11-20');
+  for(const date of fixedHolidays) holidays.add(`${year}-${date}`);
   const easter=easterSunday(year);
-  const goodFriday=new Date(easter.getTime()-2*86400000);
-  fixed.push(`${String(goodFriday.getUTCMonth()+1).padStart(2,'0')}-${String(goodFriday.getUTCDate()).padStart(2,'0')}`);
-  return new Set(fixed.map((date)=>`${year}-${date}`));
+  const offset=(days)=>new Date(easter.getTime()+days*86400000).toISOString().slice(0,10);
+  holidays.add(offset(-2)); // Paixão de Cristo
+  holidays.add(offset(0)); // Páscoa, feriado municipal informado pela PBH; cai sempre no domingo
+  holidays.add(offset(60)); // Corpus Christi, feriado no calendário da PBH
+  // Pontos facultativos móveis recorrentes no calendário da PBH/MG.
+  for(const days of [-48,-47,-46,-3,61]) facultatives.add(offset(days));
+  // Datas específicas do calendário oficial de Belo Horizonte/MG para 2026.
+  if(year===2026) for(const date of ['01-02','04-20','10-30']) facultatives.add(`${year}-${date}`);
+  for(const date of ['12-07','12-24','12-31']) facultatives.add(`${year}-${date}`);
+  return {holidays,facultatives};
 }
 function businessDaysInMonth(month) {
   const [year,monthNumber]=month.split('-').map(Number);
   const days=new Date(Date.UTC(year,monthNumber,0)).getUTCDate();
-  const holidays=brazilianNationalHolidays(year);
+  const calendar=beloHorizonteCalendar(year);
   let count=0;
   for(let day=1;day<=days;day++) {
     const date=`${year}-${String(monthNumber).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
     const weekday=new Date(Date.UTC(year,monthNumber-1,day)).getUTCDay();
-    if(weekday!==0&&weekday!==6&&!holidays.has(date)) count++;
+    if(weekday!==0&&weekday!==6&&!calendar.holidays.has(date)&&!calendar.facultatives.has(date)) count++;
   }
   return count;
 }
 function businessDaysHint(month, dailyValue=0) {
-  return `${brl.format(dailyValue)} por dia × ${businessDaysInMonth(month)} dias úteis em ${fmtMonth(month)} · exclui feriados nacionais e Paixão de Cristo; não inclui feriados estaduais ou municipais nem pontos facultativos.`;
+  const note=month.startsWith('2026-')?'calendário oficial da PBH/MG 2026':'datas móveis recorrentes e calendário BH; pontos facultativos anuais podem mudar';
+  return `${brl.format(dailyValue)} por dia × ${businessDaysInMonth(month)} dias úteis em ${fmtMonth(month)} · Belo Horizonte: feriados nacionais e municipais, Corpus Christi e pontos facultativos (${note}).`;
 }
 function benefitAmountForMonth(item,month) {
   const value=Number(item.amountMode==='daily'?(item.dailyAmount??item.amount):item.amount)||0;
