@@ -159,15 +159,34 @@ async function creditSalaryBenefits(date, config) {
     });
   }
 }
+function easterSunday(year) {
+  const a=year%19,b=Math.floor(year/100),c=year%100,d=Math.floor(b/4),e=b%4,f=Math.floor((b+8)/25),g=Math.floor((b-f+1)/3);
+  const h=(19*a+b-d-g+15)%30,i=Math.floor(c/4),k=c%4,l=(32+2*e+2*i-h-k)%7,m=Math.floor((a+11*h+22*l)/451);
+  const month=Math.floor((h+l-7*m+114)/31),day=((h+l-7*m+114)%31)+1;
+  return new Date(Date.UTC(year,month-1,day));
+}
+function brazilianNationalHolidays(year) {
+  const fixed=['01-01','04-21','05-01','09-07','10-12','11-02','11-15','12-25'];
+  if(year>=2024) fixed.push('11-20');
+  const easter=easterSunday(year);
+  const goodFriday=new Date(easter.getTime()-2*86400000);
+  fixed.push(`${String(goodFriday.getUTCMonth()+1).padStart(2,'0')}-${String(goodFriday.getUTCDate()).padStart(2,'0')}`);
+  return new Set(fixed.map((date)=>`${year}-${date}`));
+}
 function businessDaysInMonth(month) {
   const [year,monthNumber]=month.split('-').map(Number);
   const days=new Date(Date.UTC(year,monthNumber,0)).getUTCDate();
+  const holidays=brazilianNationalHolidays(year);
   let count=0;
   for(let day=1;day<=days;day++) {
+    const date=`${year}-${String(monthNumber).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
     const weekday=new Date(Date.UTC(year,monthNumber-1,day)).getUTCDay();
-    if(weekday!==0&&weekday!==6) count++;
+    if(weekday!==0&&weekday!==6&&!holidays.has(date)) count++;
   }
   return count;
+}
+function businessDaysHint(month, dailyValue=0) {
+  return `${brl.format(dailyValue)} por dia × ${businessDaysInMonth(month)} dias úteis em ${fmtMonth(month)} · exclui feriados nacionais e Paixão de Cristo; não inclui feriados estaduais ou municipais nem pontos facultativos.`;
 }
 function benefitAmountForMonth(item,month) {
   const value=Number(item.amountMode==='daily'?(item.dailyAmount??item.amount):item.amount)||0;
@@ -465,7 +484,7 @@ function salaryDefaults() {
     {name:'Transporte',amount:0,benefit:true},
   ]};
 }
-function benefitRow(item, number) {
+function benefitRow(item, number, month=monthOf(today)) {
   const mode=item.amountMode||'monthly';
   const amount=mode==='daily'?(item.dailyAmount??item.amount):item.amount;
   return `<div class="benefit">
@@ -474,7 +493,7 @@ function benefitRow(item, number) {
     ${field('Valor (R$)',`<input type="number" data-benefit-value min="0" max="100000000" step=".01" value="${amount}" required aria-label="Valor do item ${number}">`)}
     <label class="check"><input type="checkbox" data-benefit-mark ${item.benefit?'checked':''}> Benefício</label>
     ${iconBtn('delete','Remover item','remove-benefit','','danger')}
-    <p class="help benefit-calculation-hint">${mode==='daily'?'Valor diário × dias úteis do mês (segunda a sexta).':'Informe o total recebido no mês.'}</p>
+    <p class="help benefit-calculation-hint">${mode==='daily'?escape(businessDaysHint(month,amount)):'Informe o total recebido no mês.'}</p>
   </div>`;
 }
 function row(label, value, cls='') {
@@ -500,7 +519,7 @@ function salaryPage() {
         <div class="panel-head" style="margin:22px 0 9px">
           <div><h3>Benefícios e adicionais</h3><p class="muted small">Marque Benefício para somar o valor ao pacote. Desmarque se for um adicional tributável pago em dinheiro.</p></div>
         </div>
-        <div id="benefits">${config.benefits.map((item,i) => benefitRow(item,i+1)).join('')}</div>
+        <div id="benefits">${config.benefits.map((item,i) => benefitRow(item,i+1,monthOf(config.date||today))).join('')}</div>
         <div class="form-actions" style="justify-content:space-between">
           ${btn('Adicionar item','add-benefit','add')}
           <button class="btn primary" type="submit">${icon('save')} Salvar cálculo</button>
@@ -532,6 +551,11 @@ function readSalary() {
 }
 function salaryResult() {
   const data = readSalary();
+  const month=monthOf(data.date||today);
+  $('#benefits')?.querySelectorAll('.benefit').forEach((element)=>{
+    const hint=element.querySelector('.benefit-calculation-hint');
+    if(hint) hint.textContent=element.querySelector('[data-benefit-mode]')?.value==='daily'?businessDaysHint(month,Number(element.querySelector('[data-benefit-value]')?.value)||0):'Informe o total recebido no mês.';
+  });
   data.payroll = data.payroll && data.employment === 'clt';
   const result = salary(data);
   $('#salary-result').innerHTML = `<div class="calculation"><span>Salário líquido estimado</span><strong class="stat-value">${brl.format(result.net)}</strong></div>
@@ -1532,7 +1556,7 @@ const handlers = {
   'add-benefit': () => {
     const list = $('#benefits');
     if (list.childElementCount >= 30) { toast('Limite de 30 itens por cálculo.'); return; }
-    list.insertAdjacentHTML('beforeend', benefitRow({name:'',amount:0,benefit:true},list.childElementCount+1));
+    list.insertAdjacentHTML('beforeend', benefitRow({name:'',amount:0,benefit:true},list.childElementCount+1,monthOf($('#salary-form').elements.date.value||today)));
     $('[data-benefit-name]',list.lastElementChild).focus();
   },
   'remove-benefit': (node) => { node.closest('.benefit').remove(); salaryResult(); },
@@ -1600,8 +1624,6 @@ document.addEventListener('change',(event) => {
     input.disabled=!event.target.checked; input.required=event.target.checked;
   }
   if(event.target.matches('[data-benefit-mode]')) {
-    const hint=event.target.closest('.benefit')?.querySelector('.benefit-calculation-hint');
-    if(hint) hint.textContent=value==='daily'?'Valor diário × dias úteis do mês (segunda a sexta).':'Informe o total recebido no mês.';
     salaryResult();
   }
   if(event.target.name==='product'&&event.target.closest('#invest-form')) {
