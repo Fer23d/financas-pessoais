@@ -1,6 +1,6 @@
 
 import { sum, salary, projection, round } from './money.js';
-import { driveAuthorized,driveClientConfigured,prepareGoogleDrive,connectGoogleDrive,signInWithGoogle,writeDriveBackup,readDriveBackup,deleteDriveBackup,disconnectGoogleDrive,encryptDriveBackup,decryptDriveBackup } from './drive-sync.js';
+import { driveAuthorized,googleClientConfigured,driveSyncConfigured,prepareGoogleDrive,connectGoogleDrive,signInWithGoogle,writeDriveBackup,readDriveBackup,deleteDriveBackup,disconnectGoogleDrive,encryptDriveBackup,decryptDriveBackup } from './drive-sync.js';
 
 const $ = (selector, element = document) => element.querySelector(selector);
 const main = $('#content');
@@ -1139,13 +1139,13 @@ function updateDriveButtons() {
   });
 }
 function driveSyncDialog() {
-  const configured=driveClientConfigured();
+  const configured=driveSyncConfigured();
   showDialog(`<section id="drive-sync-dialog"><div class="panel-head"><h2 id="dialog-title">Sincronização privada</h2>${iconBtn('close','Fechar','close')}</div>
     <p class="help">Use a mesma conta local do Bolso, a mesma conta Google e a mesma frase secreta nos dispositivos. O Bolso criptografa os dados neste navegador antes de enviá-los ao Drive. O token Google e a frase secreta não ficam salvos.</p>
     <label class="field">Frase secreta de criptografia<input id="drive-passphrase" type="password" minlength="12" maxlength="256" autocomplete="new-password" placeholder="Pelo menos 12 caracteres"></label>
     <p class="help">Guarde a frase em local seguro: sem ela, o backup não pode ser recuperado. Enviar substitui o backup no Drive; baixar substitui os dados deste aparelho, sem mesclar lançamentos.</p>
     <div class="drive-sync-actions"><button type="button" class="btn secondary" data-action="drive-connect" disabled>${icon('cloud_sync')}Conectar Google Drive</button><button type="button" class="btn secondary" data-action="drive-upload" disabled>${icon('upload')}Enviar deste aparelho</button><button type="button" class="btn secondary" data-action="drive-download" disabled>${icon('download')}Baixar do Drive</button><button type="button" class="btn secondary danger" data-action="drive-delete" disabled>${icon('delete')}Apagar backup</button><button type="button" class="btn secondary" data-action="drive-disconnect" disabled>Desconectar</button></div>
-    <p id="drive-sync-status" class="help ${configured?'':'negative'}" role="status">${configured?'Carregando autorização segura do Google…':'Para ativar, falta cadastrar o ID OAuth Web do projeto Bolso.'}</p>
+    <p id="drive-sync-status" class="help ${configured?'':'negative'}" role="status">${configured?'Carregando autorização segura do Google…':googleClientConfigured()?'A sincronização com Drive continua desativada enquanto finalizamos as informações de privacidade.':'Para ativar, falta cadastrar o ID OAuth Web do projeto Bolso.'}</p>
     <p class="help">A sincronização usa somente a pasta privada do Bolso no Drive. Consulte os <a href="./termos.html" target="_blank" rel="noopener">Termos e a Política de Privacidade</a>.</p>
   </section>`);
   updateDriveButtons();
@@ -1449,10 +1449,10 @@ function render() {
         <a class="text-btn terms-link" href="./termos.html" target="_blank" rel="noopener">Termos e Privacidade</a>
       </div>
       ${!creating&&!recovering?`<div class="auth-divider"><span>ou</span></div>
-      <button type="button" class="btn secondary google-login" data-action="google-login" ${driveClientConfigured()?'':'disabled'}><span class="google-mark" aria-hidden="true">G</span>Continuar com Google</button>
+      <button type="button" class="btn secondary google-login" data-action="google-login" ${googleClientConfigured()?'':'disabled'}><span class="google-mark" aria-hidden="true">G</span>Continuar com Google</button>
       <label class="check google-terms"><input id="google-terms" type="checkbox"> Li e aceito os <a href="./termos.html" target="_blank" rel="noopener">Termos de uso e a Política de Privacidade</a> para criar uma conta neste navegador.</label>
       <p class="help google-login-note">O Google identifica seu e-mail. Seus dados financeiros continuam salvos somente neste navegador.</p>
-      ${driveClientConfigured()?'':'<p class="help google-login-note" role="status">Esta opção será habilitada após configurar o Client ID OAuth do Google.</p>'}`:''}</section>`;
+      ${googleClientConfigured()?'':'<p class="help google-login-note" role="status">Esta opção será habilitada após configurar o Client ID OAuth do Google.</p>'}`:''}</section>`;
     return;
   }
   const views = {inicio:overview,movimentos:movements,calendario:calendarPage,salario:salaryPage,cartoes:creditCardsPage,investimentos:investmentPage,relatorios:reportPage};
@@ -1669,7 +1669,7 @@ const handlers = {
       nav();
     } catch(fault) {
       if(error) error.textContent=fault.message||'Não foi possível entrar com Google.';
-      button.disabled=!driveClientConfigured();
+      button.disabled=!googleClientConfigured();
       button.innerHTML='<span class="google-mark" aria-hidden="true">G</span>Continuar com Google';
     }
   },

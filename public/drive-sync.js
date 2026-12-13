@@ -1,4 +1,4 @@
-import { GOOGLE_CLIENT_ID } from './drive-config.js';
+import { GOOGLE_CLIENT_ID,GOOGLE_DRIVE_SYNC_ENABLED } from './drive-config.js';
 
 const DRIVE_SCOPE='https://www.googleapis.com/auth/drive.appdata';
 async function driveFileName(accountEmail) {
@@ -12,7 +12,8 @@ let accessToken='';
 let tokenExpiresAt=0;
 let googleLibraryPromise=null;
 
-export const driveClientConfigured=()=>Boolean(GOOGLE_CLIENT_ID.trim());
+export const googleClientConfigured=()=>Boolean(GOOGLE_CLIENT_ID.trim());
+export const driveSyncConfigured=()=>googleClientConfigured()&&GOOGLE_DRIVE_SYNC_ENABLED;
 export const driveAuthorized=()=>Boolean(accessToken&&Date.now()<tokenExpiresAt-30000);
 
 export function prepareGoogleDrive() {
@@ -30,7 +31,7 @@ export function prepareGoogleDrive() {
 }
 
 export function connectGoogleDrive() {
-  if(!driveClientConfigured()) throw new Error('A sincronização ainda precisa do ID OAuth Web do projeto Bolso.');
+  if(!driveSyncConfigured()) throw new Error('A sincronização com Drive ainda não foi habilitada.');
   if(!window.google?.accounts?.oauth2) throw new Error('O acesso Google ainda está carregando. Tente novamente em instantes.');
   return new Promise((resolve,reject)=>{
     const client=window.google.accounts.oauth2.initTokenClient({
@@ -49,7 +50,7 @@ export function connectGoogleDrive() {
 }
 
 export async function signInWithGoogle() {
-  if(!driveClientConfigured()) throw new Error('O login com Google ainda precisa do Client ID OAuth Web do projeto Bolso.');
+  if(!googleClientConfigured()) throw new Error('O login com Google ainda precisa do Client ID OAuth Web do projeto Bolso.');
   await prepareGoogleDrive();
   const token=await new Promise((resolve,reject)=>{
     const client=window.google.accounts.oauth2.initTokenClient({
