@@ -5,7 +5,7 @@ A sincronização não usa um banco de dados do Bolso. O navegador criptografa u
 ## Configuração única do projeto
 
 1. No Google Cloud Console, crie ou selecione um projeto e ative a **Google Drive API**.
-2. Configure a tela de consentimento OAuth com o nome Bolso, o endereço da Política de Privacidade publicada e o público pretendido. Enquanto o app estiver em modo de teste, inclua as contas que poderão testar.
+2. Configure a tela de consentimento OAuth com o nome Bolso, o endereço da Política de Privacidade publicada e o público pretendido. Enquanto o app estiver em modo de teste, inclua as contas que poderão testar. O login Google solicita `openid`, `email` e `profile`; a sincronização pede `drive.appdata` separadamente quando a pessoa a inicia.
 3. Crie uma credencial **OAuth client ID** do tipo **Web application**.
 4. Adicione estas origens JavaScript autorizadas:
    - `https://fer23d.github.io`
@@ -13,7 +13,7 @@ A sincronização não usa um banco de dados do Bolso. O navegador criptografa u
 5. Copie somente o **Client ID** público para `GOOGLE_CLIENT_ID` em `public/drive-config.js`.
 6. Não crie nem publique um client secret: o app é cliente público executado no navegador.
 
-O ID OAuth é necessário para habilitar o botão de conexão. A sincronização deve permanecer desativada até que o contato e a identificação do responsável estejam preenchidos em `public/termos.html`.
+O ID OAuth é necessário para habilitar o botão **Continuar com Google** e o botão de conexão do Drive. O login recebe o e-mail verificado e o nome de perfil do Google somente para identificar a conta local; os dados financeiros continuam no armazenamento local. A sincronização deve permanecer desativada até que o canal de contato do responsável esteja preenchido em `public/termos.html`.
 
 ## Uso por uma pessoa
 

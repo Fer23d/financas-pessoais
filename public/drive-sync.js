@@ -48,6 +48,28 @@ export function connectGoogleDrive() {
   });
 }
 
+export async function signInWithGoogle() {
+  if(!driveClientConfigured()) throw new Error('O login com Google ainda precisa do Client ID OAuth Web do projeto Bolso.');
+  await prepareGoogleDrive();
+  const token=await new Promise((resolve,reject)=>{
+    const client=window.google.accounts.oauth2.initTokenClient({
+      client_id:GOOGLE_CLIENT_ID.trim(),
+      scope:'openid email profile',
+      callback:(response)=>{
+        if(response.error||!response.access_token) { reject(new Error('Não foi possível entrar com Google.')); return; }
+        resolve(response.access_token);
+      },
+      error_callback:(error)=>reject(new Error(error?.message||'A janela de acesso Google foi fechada.')),
+    });
+    client.requestAccessToken({prompt:'select_account'});
+  });
+  const response=await fetch('https://openidconnect.googleapis.com/v1/userinfo',{headers:{Authorization:`Bearer ${token}`},cache:'no-store'});
+  if(!response.ok) throw new Error('O Google não conseguiu confirmar sua conta. Tente novamente.');
+  const profile=await response.json();
+  if(!profile.email||profile.email_verified!==true) throw new Error('A conta Google não forneceu um e-mail verificado.');
+  return {email:String(profile.email).trim().toLowerCase(),name:String(profile.name||profile.given_name||'').trim().slice(0,80)};
+}
+
 function authorizedHeaders(extra={}) {
   if(!driveAuthorized()) throw new Error('Conecte sua conta Google novamente para sincronizar.');
   return {Authorization:`Bearer ${accessToken}`,...extra};

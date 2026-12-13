@@ -133,6 +133,18 @@ main:has(.auth-card) .page-head { max-width:640px; margin-inline:auto }
 .auth-card > .panel-head { justify-content:center; text-align:center }
 .auth-links { justify-content:center; gap:12px 18px; margin-top:16px }
 @media(max-width:660px) { .auth-card { min-height:0; padding:22px } }
+.site-footer { max-width:1600px; margin:0 auto; padding:0 clamp(25px,3.8vw,54px) 22px; color:var(--muted); font-size:.78rem; text-align:center }
+.auth-divider { width:min(100%,440px); display:flex; align-items:center; gap:12px; margin:18px auto 14px; color:var(--muted); font-size:.8rem }
+.auth-divider::before,.auth-divider::after { content:""; height:1px; flex:1; background:var(--line) }
+.google-login { width:min(100%,440px); min-height:46px; margin:0 auto; justify-content:center; gap:11px; background:#fff; color:#30343a; border-color:#cbd3d9 }
+.google-login:hover:not(:disabled) { background:#f8fafb; border-color:#98a8b2 }
+.google-login:disabled { opacity:.6; cursor:not-allowed }
+.google-mark { font:700 1.22rem/1 Arial,sans-serif; background:conic-gradient(from -45deg,#4285f4 0 25%,#34a853 25% 48%,#fbbc05 48% 72%,#ea4335 72% 88%,#4285f4 88%); color:transparent; background-clip:text; -webkit-background-clip:text }
+.google-terms { width:min(100%,440px); margin:13px auto 0; align-items:flex-start; font-size:.78rem }
+.google-login-note { width:min(100%,440px); margin:10px auto 0; text-align:center; font-size:.78rem }
+:root[data-theme=dark] .google-login { background:#f7f9fa; color:#30343a; border-color:#aab6c0 }
+:root[data-theme=dark] .site-footer { color:var(--muted) }
+@media(max-width:660px) { .site-footer { padding:0 16px 18px } }
 .profile .icon-btn { background:transparent; color:#555; border-color:transparent }
 .profile .icon-btn:hover { background:#ecece7 }
 .avatar { background:#f0dfd5; color:#793e2d }

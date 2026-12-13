@@ -1,6 +1,6 @@
 
 import { sum, salary, projection, round } from './money.js';
-import { driveAuthorized,driveClientConfigured,prepareGoogleDrive,connectGoogleDrive,writeDriveBackup,readDriveBackup,deleteDriveBackup,disconnectGoogleDrive,encryptDriveBackup,decryptDriveBackup } from './drive-sync.js';
+import { driveAuthorized,driveClientConfigured,prepareGoogleDrive,connectGoogleDrive,signInWithGoogle,writeDriveBackup,readDriveBackup,deleteDriveBackup,disconnectGoogleDrive,encryptDriveBackup,decryptDriveBackup } from './drive-sync.js';
 
 const $ = (selector, element = document) => element.querySelector(selector);
 const main = $('#content');
@@ -1447,7 +1447,12 @@ function render() {
         ${!creating&&!recovering?'<button type="button" class="text-btn" data-action="forgot-password">Esqueci minha senha</button>':''}
         <button type="button" class="text-btn" data-action="demo">Ver demonstração</button>
         <a class="text-btn terms-link" href="./termos.html" target="_blank" rel="noopener">Termos e Privacidade</a>
-      </div></section>`;
+      </div>
+      ${!creating&&!recovering?`<div class="auth-divider"><span>ou</span></div>
+      <button type="button" class="btn secondary google-login" data-action="google-login" ${driveClientConfigured()?'':'disabled'}><span class="google-mark" aria-hidden="true">G</span>Continuar com Google</button>
+      <label class="check google-terms"><input id="google-terms" type="checkbox"> Li e aceito os <a href="./termos.html" target="_blank" rel="noopener">Termos de uso e a Política de Privacidade</a> para criar uma conta neste navegador.</label>
+      <p class="help google-login-note">O Google identifica seu e-mail. Seus dados financeiros continuam salvos somente neste navegador.</p>
+      ${driveClientConfigured()?'':'<p class="help google-login-note" role="status">Esta opção será habilitada após configurar o Client ID OAuth do Google.</p>'}`:''}</section>`;
     return;
   }
   const views = {inicio:overview,movimentos:movements,calendario:calendarPage,salario:salaryPage,cartoes:creditCardsPage,investimentos:investmentPage,relatorios:reportPage};
@@ -1628,6 +1633,46 @@ const handlers = {
     render();
   },
   'forgot-password': () => { state.authMode='recuperar'; state.fault=''; render(); },
+  'google-login': async () => {
+    const button=$('[data-action="google-login"]');
+    const error=$('.auth-card .error');
+    if(!button||button.disabled) return;
+    button.disabled=true;
+    button.textContent='Conectando ao Google…';
+    if(error) error.textContent='';
+    try {
+      const identity=await signInWithGoogle();
+      const store=readLocal();
+      store.accounts||={};
+      let account=store.accounts[identity.email];
+      if(!account) {
+        if(!$('#google-terms')?.checked) throw new Error('Aceite os Termos de uso e a Política de Privacidade para criar sua conta.');
+        account={email:identity.email,name:identity.name||identity.email.split('@')[0],records:[],termsAcceptedAt:new Date().toISOString(),termsVersion:'2026-12-13',authProvider:'google'};
+        store.accounts[identity.email]=account;
+        writeLocal(store);
+      } else if(!account.termsAcceptedAt) {
+        if(!$('#google-terms')?.checked) throw new Error('Aceite os Termos de uso e a Política de Privacidade para continuar.');
+        account.termsAcceptedAt=new Date().toISOString();
+        account.termsVersion='2026-12-13';
+        store.accounts[identity.email]=account;
+        writeLocal(store);
+      }
+      localAccount=account;
+      sessionStorage.setItem('bolso-current-account',identity.email);
+      state.statementPreview=account.cardStatement||null; state.statementError=''; state.statementCardId=state.statementPreview?.cardId||'';
+      accountRecords=account.records||[];
+      state.records=accountRecords;
+      ensureAreas();
+      ensureBenefitAreas(all('salario')[0]);
+      await processDueInvestmentContributions();
+      state.fault='';
+      nav();
+    } catch(fault) {
+      if(error) error.textContent=fault.message||'Não foi possível entrar com Google.';
+      button.disabled=!driveClientConfigured();
+      button.innerHTML='<span class="google-mark" aria-hidden="true">G</span>Continuar com Google';
+    }
+  },
   signout: async () => {
     if (localAccount) {
       localAccount = null;
