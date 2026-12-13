@@ -1333,14 +1333,19 @@ function drawChart(canvas, series, labels, interaction=null) {
   const top = 12, bottom = height-28, left = 52, right = width-18;
   const x = (i) => left+i*(right-left)/Math.max(1,length-1);
   const y = (value) => bottom-value*(bottom-top)/max;
+  const theme=getComputedStyle(document.documentElement);
+  const chartAxis=theme.getPropertyValue('--chart-axis').trim()||'#69667d';
+  const chartGrid=theme.getPropertyValue('--chart-grid').trim()||'#ebeaf1';
+  const chartGuide=theme.getPropertyValue('--chart-guide').trim()||'#8b98a2';
+  const chartPoint=theme.getPropertyValue('--chart-point').trim()||'#fff';
   const paint=(activeIndex=null)=>{
     ctx.setTransform(scale,0,0,scale,0,0);
     ctx.clearRect(0,0,width,height);
     ctx.font = '11px DM Sans, sans-serif';
-    ctx.textAlign = 'right'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#69667d';
+    ctx.textAlign = 'right'; ctx.textBaseline = 'middle'; ctx.fillStyle = chartAxis;
     for (let i=0;i<=4;i++) {
       const value=step*i;
-      ctx.strokeStyle='#ebeaf1'; ctx.beginPath(); ctx.moveTo(left,y(value)); ctx.lineTo(right,y(value)); ctx.stroke();
+      ctx.strokeStyle=chartGrid; ctx.beginPath(); ctx.moveTo(left,y(value)); ctx.lineTo(right,y(value)); ctx.stroke();
       ctx.fillText('R$ '+compact.format(value),left-6,y(value),left-7);
     }
     ctx.textAlign='center';
@@ -1351,8 +1356,8 @@ function drawChart(canvas, series, labels, interaction=null) {
       ctx.beginPath(); plot(); ctx.strokeStyle=line.color; ctx.lineWidth=2.5; ctx.lineJoin='round'; ctx.stroke();
     }
     if(activeIndex!==null) {
-      ctx.beginPath(); ctx.moveTo(x(activeIndex),top); ctx.lineTo(x(activeIndex),bottom); ctx.strokeStyle='#8b98a2'; ctx.lineWidth=1; ctx.setLineDash([3,3]); ctx.stroke(); ctx.setLineDash([]);
-      for(const line of series) { ctx.beginPath(); ctx.arc(x(activeIndex),y(line.values[activeIndex]),4,0,Math.PI*2); ctx.fillStyle=line.color; ctx.fill(); ctx.strokeStyle='#fff'; ctx.lineWidth=1.5; ctx.stroke(); }
+      ctx.beginPath(); ctx.moveTo(x(activeIndex),top); ctx.lineTo(x(activeIndex),bottom); ctx.strokeStyle=chartGuide; ctx.lineWidth=1; ctx.setLineDash([3,3]); ctx.stroke(); ctx.setLineDash([]);
+      for(const line of series) { ctx.beginPath(); ctx.arc(x(activeIndex),y(line.values[activeIndex]),4,0,Math.PI*2); ctx.fillStyle=line.color; ctx.fill(); ctx.strokeStyle=chartPoint; ctx.lineWidth=1.5; ctx.stroke(); }
     }
   };
   paint();
@@ -1409,7 +1414,8 @@ function progressLabels(length, prefix) {
 function overviewChart() {
   const list = monthTransactions(state.month);
   const length = new Date(parseDate(shiftMonth(state.month,1)+'-01').getTime()-86400000).getUTCDate();
-  const lines = [['income','#10876d','#0aa88712','Receitas'],['expense','#d35a78',null,'Despesas']].map(([kind,color,fill,name]) => {
+  const dark=document.documentElement.dataset.theme==='dark';
+  const lines = [['income',dark?'#48d6a6':'#10876d',dark?'#48d6a61a':'#0aa88712','Receitas'],['expense',dark?'#ff7888':'#d35a78',null,'Despesas']].map(([kind,color,fill,name]) => {
     const values = Array.from({length},(_,i) => sum(list.filter((item) => item.kind === kind && Number(item.date.slice(8)) <= i+1)));
     return { color,fill,values,name,kind };
   });
