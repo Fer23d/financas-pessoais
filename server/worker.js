@@ -88,7 +88,7 @@ export default {
     return new Response(body, { headers: {
       ...headers,
       'content-type': asset[1] + (asset[1]==='image/png'?'':'; charset=utf-8'),
-      'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; base-uri 'none'; form-action 'self'",
+      'content-security-policy': "default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; connect-src 'self' https://www.googleapis.com; frame-src https://accounts.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; base-uri 'none'; form-action 'self'",
     }});
   },
 };

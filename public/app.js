@@ -1,10 +1,12 @@
 
 import { sum, salary, projection, round } from './money.js';
+import { driveAuthorized,driveClientConfigured,prepareGoogleDrive,connectGoogleDrive,writeDriveBackup,readDriveBackup,deleteDriveBackup,disconnectGoogleDrive,encryptDriveBackup,decryptDriveBackup } from './drive-sync.js';
 
 const $ = (selector, element = document) => element.querySelector(selector);
 const main = $('#content');
 const dialog = $('#dialog');
 dialog.className = 'dialog';
+dialog.addEventListener('close',()=>{const passphrase=$('#drive-passphrase');if(passphrase) passphrase.value='';disconnectGoogleDrive();});
 const brl = new Intl.NumberFormat('pt-BR', {style:'currency', currency:'BRL'});
 const monthName = new Intl.DateTimeFormat('pt-BR', {month:'long', year:'numeric', timeZone:'UTC'});
 const monthShort = new Intl.DateTimeFormat('pt-BR', {month:'short', timeZone:'UTC'});
@@ -1074,9 +1076,12 @@ function invoiceDialog(initialCardId='',initialMonth=currentMonth) {
     </div><p class="error" role="alert"></p><div class="form-actions">${btn('Cancelar','close')}<button class="btn primary">Registrar pagamento</button></div></form>`);
   updateInvoiceSuggestions();
 }
+function backupPayload() {
+  return {app:'Bolso',backupVersion:1,exportedAt:new Date().toISOString(),account:{email:localAccount.email,name:localAccount.name,records:localAccount.records||accountRecords||[],cardStatement:localAccount.cardStatement||null,dashboardPreferences:localAccount.dashboardPreferences||null}};
+}
 function exportBackup() {
   if(!localAccount||state.demo) { toast('Entre na sua conta local para exportar o backup.'); return; }
-  const payload={app:'Bolso',backupVersion:1,exportedAt:new Date().toISOString(),account:{email:localAccount.email,name:localAccount.name,records:localAccount.records||accountRecords||[],cardStatement:localAccount.cardStatement||null,dashboardPreferences:localAccount.dashboardPreferences||null}};
+  const payload=backupPayload();
   const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'});
   const url=URL.createObjectURL(blob);
   const link=document.createElement('a');
@@ -1100,7 +1105,7 @@ async function importBackup(file) {
     if(account.records.some((item)=>!item||typeof item!=='object'||Array.isArray(item)||!validTypes.has(item.type)||typeof item.id!=='string'||!item.id.trim())) throw new Error('O backup contém registros inválidos.');
     const statement=account.cardStatement??null;
     if(statement!==null&&(!statement||!Array.isArray(statement.entries)||statement.entries.some((entry)=>!entry||typeof entry.description!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(entry.date)||!Number.isFinite(Number(entry.amount))||!['expense','credit'].includes(entry.kind)))) throw new Error('O extrato salvo no backup está inválido.');
-    if(!window.confirm(`Importar este backup vai substituir os dados atuais desta conta (${account.records.length} registros). Deseja continuar?`)) return;
+    if(!window.confirm(`Importar este backup vai substituir os dados atuais desta conta (${account.records.length} registros). Deseja continuar?`)) return false;
     localAccount.name=String(account.name||localAccount.name).slice(0,80);
     localAccount.records=account.records;
     if(statement) localAccount.cardStatement=statement;
@@ -1119,7 +1124,53 @@ async function importBackup(file) {
     dialog.close();
     render();
     toast('Backup importado e dados restaurados.');
-  } catch(error) { toast(error.message||'Não foi possível importar o backup.'); }
+    return true;
+  } catch(error) { toast(error.message||'Não foi possível importar o backup.'); return false; }
+}
+function setDriveStatus(message,error=false) {
+  const status=$('#drive-sync-status');
+  if(status) { status.textContent=message; status.classList.toggle('negative',error); status.classList.toggle('positive',!error); }
+}
+function updateDriveButtons() {
+  const connected=driveAuthorized();
+  ['drive-upload','drive-download','drive-delete','drive-disconnect'].forEach((action)=>{
+    const button=$(`[data-action="${action}"]`);
+    if(button) button.disabled=!connected;
+  });
+}
+function driveSyncDialog() {
+  const configured=driveClientConfigured();
+  showDialog(`<section id="drive-sync-dialog"><div class="panel-head"><h2 id="dialog-title">Sincronização privada</h2>${iconBtn('close','Fechar','close')}</div>
+    <p class="help">Use a mesma conta local do Bolso, a mesma conta Google e a mesma frase secreta nos dispositivos. O Bolso criptografa os dados neste navegador antes de enviá-los ao Drive. O token Google e a frase secreta não ficam salvos.</p>
+    <label class="field">Frase secreta de criptografia<input id="drive-passphrase" type="password" minlength="12" maxlength="256" autocomplete="new-password" placeholder="Pelo menos 12 caracteres"></label>
+    <p class="help">Guarde a frase em local seguro: sem ela, o backup não pode ser recuperado. Enviar substitui o backup no Drive; baixar substitui os dados deste aparelho, sem mesclar lançamentos.</p>
+    <div class="drive-sync-actions"><button type="button" class="btn secondary" data-action="drive-connect" disabled>${icon('cloud_sync')}Conectar Google Drive</button><button type="button" class="btn secondary" data-action="drive-upload" disabled>${icon('upload')}Enviar deste aparelho</button><button type="button" class="btn secondary" data-action="drive-download" disabled>${icon('download')}Baixar do Drive</button><button type="button" class="btn secondary danger" data-action="drive-delete" disabled>${icon('delete')}Apagar backup</button><button type="button" class="btn secondary" data-action="drive-disconnect" disabled>Desconectar</button></div>
+    <p id="drive-sync-status" class="help ${configured?'':'negative'}" role="status">${configured?'Carregando autorização segura do Google…':'Para ativar, falta cadastrar o ID OAuth Web do projeto Bolso.'}</p>
+    <p class="help">A sincronização usa somente a pasta privada do Bolso no Drive. Consulte os <a href="./termos.html" target="_blank" rel="noopener">Termos e a Política de Privacidade</a>.</p>
+  </section>`);
+  updateDriveButtons();
+  if(configured) prepareGoogleDrive().then(()=>{const button=$('[data-action="drive-connect"]');if(button) button.disabled=false;setDriveStatus('Google pronto. Conecte sua conta quando quiser.');}).catch((error)=>setDriveStatus(error.message,true));
+}
+async function driveUpload() {
+  const passphrase=$('#drive-passphrase')?.value||'';
+  if(passphrase.length<12) throw new Error('Informe uma frase secreta de pelo menos 12 caracteres.');
+  setDriveStatus('Criptografando e enviando backup…');
+  const encrypted=await encryptDriveBackup(backupPayload(),passphrase);
+  const saved=await writeDriveBackup(encrypted,localAccount.email);
+  setDriveStatus(`Backup criptografado salvo no Google Drive${saved.modifiedTime?' em '+new Date(saved.modifiedTime).toLocaleString('pt-BR'):''}.`);
+}
+async function driveDownload() {
+  const passphrase=$('#drive-passphrase')?.value||'';
+  if(passphrase.length<12) throw new Error('Informe a frase secreta usada ao enviar o backup.');
+  setDriveStatus('Buscando o backup no Google Drive…');
+  const remote=await readDriveBackup(localAccount.email);
+  if(!remote) throw new Error('Não encontrei um backup do Bolso nesta conta Google.');
+  if(remote.content.length>30000000) throw new Error('O backup do Drive é grande demais para abrir com segurança.');
+  const payload=await decryptDriveBackup(remote.content,passphrase);
+  if(payload?.account?.email?.toLowerCase()!==localAccount?.email?.toLowerCase()) throw new Error('Este backup pertence a outro e-mail do Bolso. Entre na conta local correspondente antes de baixar.');
+  const imported=await importBackup(new File([JSON.stringify(payload)],'bolso-drive-backup.json',{type:'application/json'}));
+  if(imported) setDriveStatus(`Dados restaurados do Drive${remote.file.modifiedTime?' · salvo em '+new Date(remote.file.modifiedTime).toLocaleString('pt-BR'):''}.`);
+  else setDriveStatus('Download cancelado; seus dados locais continuam como estavam.');
 }
 function cardDialog(item={}) {
   showDialog(`<form id="card-form" data-id="${escape(item.id||'')}"><div class="panel-head"><h2 id="dialog-title">${item.id?'Editar cartão':'Adicionar cartão'}</h2>${iconBtn('close','Fechar','close')}</div><div class="grid-fields">
@@ -1386,6 +1437,7 @@ function render() {
           ${creating ? field('Nome','<input name="nome" autocomplete="name" maxlength="80" required>','full') : ''}
           ${field('E-mail','<input type="email" name="email" autocomplete="email" maxlength="254" required>','full')}
           ${field(recovering?'Nova senha':'Senha','<div class="password-field"><input id="auth-password" type="password" name="senha" autocomplete="'+(creating||recovering?'new-password':'current-password')+'" minlength="8" maxlength="128" required><button type="button" class="password-toggle" data-action="toggle-password" aria-label="Mostrar senha" title="Mostrar senha">'+icon('visibility')+'</button></div>','full')}
+          ${creating?'<label class="check full"><input type="checkbox" name="acceptTerms" required> Li e aceito os <a href="./termos.html" target="_blank" rel="noopener">Termos de uso e a Política de Privacidade</a>.</label>':''}
         </div>
         <p class="error" role="alert">${escape(state.fault)}</p>
         <div class="form-actions"><button class="btn primary" type="submit">${creating ? 'Criar conta' : recovering ? 'Salvar nova senha' : 'Entrar'}</button></div>
@@ -1394,6 +1446,7 @@ function render() {
         <button type="button" class="text-btn" data-action="auth-mode">${creating ? 'Já tenho conta' : recovering ? 'Voltar para entrar' : 'Criar uma conta'}</button>
         ${!creating&&!recovering?'<button type="button" class="text-btn" data-action="forgot-password">Esqueci minha senha</button>':''}
         <button type="button" class="text-btn" data-action="demo">Ver demonstração</button>
+        <a class="text-btn terms-link" href="./termos.html" target="_blank" rel="noopener">Termos e Privacidade</a>
       </div></section>`;
     return;
   }
@@ -1512,12 +1565,33 @@ const handlers = {
     showDialog(`<form id="profile-form"><div class="panel-head"><h2 id="dialog-title">Editar perfil</h2>${iconBtn('close','Fechar','close')}</div>
       <div class="grid-fields">${field('Nome','<input name="nome" maxlength="80" required value="'+escape(localAccount.name)+'">','full')}${field('E-mail','<input type="email" disabled value="'+escape(localAccount.email)+'">','full')}</div>
       <p class="help">Perfil e dados ficam salvos apenas neste navegador.</p>
-      <section class="card panel"><h3>Backup dos dados</h3><p class="help">Exporte seus registros para guardar. Para restaurar em outro navegador, entre ou crie uma conta local com o mesmo e-mail e importe o arquivo. O backup não inclui sua senha e substitui os dados desta conta.</p><div class="form-actions">${btn('Exportar backup','backup-export','download')}${btn('Importar backup','backup-import','upload')}</div><input id="backup-file" type="file" accept=".json,application/json" aria-label="Selecionar arquivo de backup" hidden></section>
+      <section class="card panel"><h3>Sincronização entre dispositivos</h3><p class="help">Opcional: guarde um backup criptografado na pasta privada do app no seu Google Drive. Não usamos um banco de dados do Bolso. Use a mesma conta Google e frase secreta nos aparelhos.</p><div class="form-actions">${btn('Configurar Google Drive','drive-sync-settings','cloud_sync')}</div></section>
+      <section class="card panel"><h3>Backup dos dados</h3><p class="help">Exporte seus registros para guardar. Para restaurar em outro navegador, entre ou crie uma conta local com o mesmo e-mail e importe o arquivo. O backup não inclui sua senha e substitui os dados desta conta.</p><div class="form-actions">${btn('Exportar backup','backup-export','download')}${btn('Importar backup','backup-import','upload')}</div><input id="backup-file" type="file" accept=".json,application/json" aria-label="Selecionar arquivo de backup" hidden><p class="help"><a href="./termos.html" target="_blank" rel="noopener">Leia os Termos e a Política de Privacidade</a></p></section>
       <p class="error" role="alert"></p><div class="form-actions">${btn('Cancelar','close')}<button class="btn primary">Salvar perfil</button></div></form>`);
   },
   'dashboard-customize': () => dashboardPreferencesDialog(),
   'backup-export': () => exportBackup(),
   'backup-import': () => $('#backup-file')?.click(),
+  'drive-sync-settings': () => driveSyncDialog(),
+  'drive-connect': async () => {
+    setDriveStatus('Aguardando autorização do Google…');
+    try { await connectGoogleDrive(); setDriveStatus('Conta Google conectada. Escolha enviar ou baixar o backup.'); updateDriveButtons(); }
+    catch(error) { setDriveStatus(error.message||'Não foi possível conectar ao Google Drive.',true); }
+  },
+  'drive-upload': async () => {
+    try { await driveUpload(); }
+    catch(error) { setDriveStatus(error.message||'Falha ao enviar o backup.',true); }
+  },
+  'drive-download': async () => {
+    try { await driveDownload(); }
+    catch(error) { setDriveStatus(error.message||'Falha ao baixar o backup.',true); }
+  },
+  'drive-delete': async () => {
+    if(!window.confirm('Apagar permanentemente o backup criptografado do Google Drive? Os dados locais deste aparelho não serão apagados.')) return;
+    try { const deleted=await deleteDriveBackup(localAccount.email); setDriveStatus(deleted?'Backup apagado do Google Drive.':'Não havia backup para apagar.'); }
+    catch(error) { setDriveStatus(error.message||'Não foi possível apagar o backup.',true); }
+  },
+  'drive-disconnect': () => { disconnectGoogleDrive(); updateDriveButtons(); setDriveStatus('Desconectado. A autorização era temporária e não ficou salva.'); },
   add: () => transactionDialog(),
   'add-card': () => cardDialog(),
   'pay-invoice': (node) => invoiceDialog(node.dataset.cardId||'',node.dataset.invoiceMonth||currentMonth),
@@ -1770,8 +1844,9 @@ document.addEventListener('submit',async (event) => {
       }
       if (state.authMode === 'cadastro') {
         if (!values.nome.trim() || values.senha.length < 8) throw new Error('Informe seu nome e uma senha com pelo menos 8 caracteres.');
+        if(values.acceptTerms!=='on') throw new Error('Leia e aceite os Termos de uso e a Política de Privacidade para criar a conta.');
         if (existing) throw new Error('Este e-mail já tem uma conta neste navegador.');
-        localAccount = {email,name:values.nome.trim(),password:values.senha,records:[]};
+        localAccount = {email,name:values.nome.trim(),password:values.senha,records:[],termsAcceptedAt:new Date().toISOString(),termsVersion:'2026-12-13'};
         store.accounts[email] = localAccount;
       } else {
         if (!existing || existing.password !== values.senha) throw new Error('E-mail ou senha inválidos neste navegador.');

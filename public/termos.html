@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="Termos de uso e informações de privacidade do Bolso.">
+  <title>Termos de uso e privacidade — Bolso</title>
+  <style>
+    :root{color-scheme:light;--ink:#203241;--sub:#5e7180;--blue:#155b79;--line:#dce5e9;--bg:#f2f6f8}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 system-ui,-apple-system,"Segoe UI",sans-serif}.page{width:min(900px,calc(100% - 32px));margin:42px auto 72px}.brand{display:flex;align-items:center;gap:12px;color:var(--blue);font-weight:800;text-decoration:none;letter-spacing:.04em}.brand img{width:42px;height:42px}h1{font-size:clamp(2rem,5vw,3rem);line-height:1.15;margin:34px 0 8px}h2{font-size:1.35rem;margin:32px 0 8px}p,li{color:var(--sub)}.panel{margin-top:22px;padding:clamp(20px,4vw,34px);background:white;border:1px solid var(--line);border-radius:15px;box-shadow:0 2px 8px #1c35420a}.notice{padding:14px 16px;border-left:4px solid #b26a34;background:#fff7ed;border-radius:8px;color:#674626}.notice p{margin:0;color:inherit}.updated{font-size:.9rem;color:var(--sub)}a{color:var(--blue)}footer{margin-top:26px;font-size:.9rem;color:var(--sub)}code{overflow-wrap:anywhere}
+  </style>
+</head>
+<body>
+  <main class="page">
+    <a class="brand" href="./"><img src="./favicon.svg" alt=""> BOLSO <span>· FINANÇAS PESSOAIS</span></a>
+    <h1>Termos de uso e privacidade</h1>
+    <p class="updated">Versão inicial · Atualizada em 13 de dezembro de 2026</p>
+    <div class="notice"><p><strong>Versão inicial:</strong> a sincronização com Google Drive ainda está desativada nesta versão. Antes da ativação e da divulgação dos termos como versão final, é necessário cadastrar o Client ID OAuth do projeto, o nome público do responsável e um canal privado para solicitações de privacidade.</p></div>
+
+    <article class="panel">
+      <h2>1. O que é o Bolso</h2>
+      <p>O Bolso é uma ferramenta de organização pessoal para registrar receitas, despesas, cartões, benefícios e investimentos. Cálculos e projeções são estimativas baseadas nas informações fornecidas pela pessoa usuária; não são recomendação de investimento, garantia de rendimento nem orientação contábil ou tributária.</p>
+
+      <h2>2. Onde os dados ficam</h2>
+      <p>Na versão publicada pelo GitHub Pages, os registros e o perfil local ficam no armazenamento do navegador e do dispositivo em uso. O Bolso não mantém uma conta central nem um banco de dados próprio para esses registros. Navegadores, perfis e dispositivos diferentes mantêm dados separados. Limpar os dados do navegador pode removê-los; por isso, mantenha uma exportação de backup.</p>
+      <p>Os dados locais e a senha do perfil local não são criptografados pelo Bolso no navegador. A senha local funciona como uma barreira de acesso à interface, não como criptografia dos arquivos do navegador. Quem tiver acesso ao perfil do navegador ou ao dispositivo desbloqueado poderá acessar os dados locais. A senha local não é enviada ao Google Drive nem incluída no backup exportado. O Bolso não pede senha de banco, código de segurança do cartão ou número completo do cartão.</p>
+
+      <h2>3. Sincronização opcional com Google Drive</h2>
+      <p>A sincronização é iniciada pela pessoa usuária. Ao escolher “Conectar Google Drive”, o navegador abre a autorização do Google e solicita apenas o acesso à pasta privada de dados do Bolso no Drive, usando a permissão <code>drive.appdata</code>. O arquivo fica na pasta de dados do aplicativo, que não aparece na interface comum do Drive e é destinada a arquivos usados pelo próprio app. Consulte a <a href="https://developers.google.com/workspace/drive/api/guides/appdata" target="_blank" rel="noopener">documentação do Google Drive</a>.</p>
+      <p>Antes do envio, o navegador criptografa o backup com AES-256-GCM. A chave é derivada de uma frase secreta digitada pela pessoa usuária; essa frase e o token de acesso do Google não são salvos pelo Bolso. Para abrir o backup em outro dispositivo, use a mesma conta Google, a mesma conta local do Bolso e a mesma frase secreta.</p>
+      <p>Sem a frase secreta, o backup não pode ser recuperado pelo Bolso. Enviar substitui o arquivo remoto; baixar substitui os dados locais após confirmação e não combina os dois conjuntos. A pessoa usuária pode apagar o arquivo pela própria tela de sincronização ou revogar o acesso do app nas configurações da Conta Google. O Google pode remover os dados da pasta do app quando a pessoa desinstala o acesso do Drive. Mantenha também uma cópia exportada.</p>
+      <p>Essa criptografia protege o arquivo armazenado no Drive, mas não protege contra malware no dispositivo, acesso de terceiros ao navegador desbloqueado ou comprometimento do próprio código do site enquanto ele é usado. O código do Bolso processa os dados em texto legível no navegador para exibir as finanças.</p>
+
+      <h2>4. Serviços de terceiros</h2>
+      <p>O Google participa somente quando a pessoa decide conectar o Drive e autoriza a permissão solicitada. O Google processa os dados conforme seus próprios termos e avisos de privacidade. O Bolso não envia registros financeiros ao GitHub Pages; o GitHub hospeda os arquivos do site. O acesso à fonte do site não dá acesso aos arquivos privados do Drive.</p>
+
+      <h2>5. Segurança e responsabilidade da pessoa usuária</h2>
+      <ul>
+        <li>Use um dispositivo protegido por senha e encerre a sessão quando outras pessoas tiverem acesso a ele.</li>
+        <li>Escolha uma frase secreta forte e guarde-a em local seguro; ela não pode ser redefinida pelo Bolso.</li>
+        <li>Confira os dados antes de tomar decisões financeiras. O Bolso não acessa contas bancárias e não confirma se os valores inseridos estão corretos.</li>
+        <li>Use exportação/importação ou a sincronização opcional para manter cópias de segurança.</li>
+      </ul>
+
+      <h2>6. Direitos e contato sobre privacidade</h2>
+      <p>Pedidos de acesso, correção ou eliminação de dados devem ser encaminhados ao responsável pelo tratamento. Como os registros padrão ficam no aparelho, a própria pessoa usuária pode consultar, corrigir e apagar os dados pelo app ou pelo navegador; para o arquivo do Drive, use os controles de sincronização e da Conta Google.</p>
+      <p><strong>Responsável pelo projeto:</strong> a preencher.<br><strong>Canal privado de contato para privacidade:</strong> a preencher antes da publicação deste documento.</p>
+
+      <h2>7. Atualizações</h2>
+      <p>Estes termos podem ser atualizados quando o funcionamento do app ou os serviços conectados mudarem. A versão e a data de atualização serão exibidas nesta página.</p>
+    </article>
+    <footer><a href="./">Voltar ao Bolso</a> · Esta é uma versão inicial de transparência, pendente da identificação e do canal de contato do responsável.</footer>
+  </main>
+</body>
+</html>

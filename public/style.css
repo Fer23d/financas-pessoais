@@ -109,6 +109,9 @@ label.field { display:grid; gap:5px; align-content:start; font-size:.89rem; font
 .controls { display:flex; gap:9px; align-items:center; flex-wrap:wrap }.controls>label { min-width:130px; flex:1 }.controls .btn { align-self:end }
 .benefit { display:grid; grid-template-columns:minmax(0,1.1fr) minmax(130px,.8fr) minmax(110px,.6fr) auto auto; align-items:end; gap:7px; margin-top:9px }.benefit .check,.benefit .icon-btn { align-self:center; margin-top:17px }.benefit-calculation-hint { grid-column:1/-1; margin:0 0 4px }
 .form-actions { display:flex; justify-content:flex-end; gap:9px; margin-top:18px; flex-wrap:wrap }
+.btn:disabled { opacity:.55; cursor:not-allowed; box-shadow:none }
+.drive-sync-actions { display:flex; flex-wrap:wrap; gap:9px; margin-top:16px }
+.terms-link { font-size:.82rem; text-decoration:none }
 .calculation { background:#f4ede7; padding:18px; border-radius:11px; margin:13px 0 15px; color:#733f2f }.calculation .stat-value { display:block; margin-top:6px; font-size:1.9rem }
 .summary-row { display:flex; justify-content:space-between; gap:10px; border-bottom:1px solid var(--line); padding:10px 0; font-size:.92rem }.summary-row:last-child { border-bottom:0 }
 .help { color:var(--sub); font-size:.84rem; line-height:1.5; margin-top:12px }.help a { color:var(--primary) }

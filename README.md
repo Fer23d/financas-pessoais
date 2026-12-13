@@ -6,7 +6,7 @@ App em português para registrar receitas e despesas, consultar os gastos por di
 
 Abra o [Bolso no GitHub Pages](https://fer23d.github.io/financas-pessoais/). O app é publicado automaticamente a partir da branch `main`.
 
-Os cadastros e lançamentos dessa versão são salvos apenas no armazenamento local do navegador e não sincronizam entre dispositivos. Para persistência centralizada, rode o servidor Node.js conforme as instruções abaixo.
+Por padrão, os cadastros e lançamentos ficam no armazenamento local do navegador e não sincronizam entre dispositivos. O backup JSON pode ser exportado e importado manualmente. Uma sincronização opcional e criptografada no Google Drive está sendo preparada; para ativá-la, configure um OAuth Client ID conforme [GOOGLE_DRIVE_SETUP.md](./GOOGLE_DRIVE_SETUP.md). O Bolso não precisa manter um banco de dados central para essa opção.
 
 ## Rodar
 
@@ -18,7 +18,7 @@ npm start
 
 Abra [o app local](http://127.0.0.1:4182/). Cada pessoa pode escolher **Criar uma conta**. A opção **Ver demonstração** abre dados fictícios que podem ser explorados sem cadastro.
 
-O SQLite guarda os dados em `financas.sqlite`, ignorado pelo Git. Aponte o navegador para o endereço impresso ao iniciar o servidor.
+O servidor local inclui SQLite em `financas.sqlite`, ignorado pelo Git. Aponte o navegador para o endereço impresso ao iniciar o servidor.
 
 ## Testes
 

@@ -6,6 +6,9 @@ for (const [route, file, type] of [
   ['/money.js', 'money.js', 'text/javascript'],
   ['/style.css', 'style.css', 'text/css'],
   ['/favicon.svg', 'favicon.svg', 'image/svg+xml'],
+  ['/drive-sync.js', 'drive-sync.js', 'text/javascript'],
+  ['/drive-config.js', 'drive-config.js', 'text/javascript'],
+  ['/termos.html', 'termos.html', 'text/html'],
 ]) {
   assets[route] = [await readFile(new URL('./public/' + file, import.meta.url), 'utf8'), type];
 }
