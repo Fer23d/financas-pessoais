@@ -13,7 +13,7 @@ A sincronização não usa um banco de dados do Bolso. O navegador criptografa u
 5. Copie somente o **Client ID** público para `GOOGLE_CLIENT_ID` em `public/drive-config.js`.
 6. Não crie nem publique um client secret: o app é cliente público executado no navegador.
 
-O ID OAuth habilita o botão **Continuar com Google**. O login recebe o e-mail verificado e o nome de perfil do Google somente para identificar a conta local; os dados financeiros continuam no armazenamento local. A sincronização com Drive tem uma chave de ativação separada (`GOOGLE_DRIVE_SYNC_ENABLED`) em `public/drive-config.js`; mantenha-a desativada até que a Google Drive API esteja habilitada no projeto e a integração tenha sido configurada.
+O ID OAuth habilita o botão **Continuar com Google**. O login recebe o e-mail verificado e o nome de perfil do Google somente para identificar a conta local; os dados financeiros continuam no armazenamento local. A sincronização com Drive tem uma chave de ativação separada (`GOOGLE_DRIVE_SYNC_ENABLED`) em `public/drive-config.js`. Ela pode ser ativada depois que a Google Drive API estiver habilitada e o escopo `drive.appdata` estiver declarado em **Acesso a dados**.
 
 ## Uso por uma pessoa
 
